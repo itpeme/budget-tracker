@@ -1,5 +1,12 @@
-import { useEffect, useState } from "react";
-import type { HealthResponse } from "../shared/api";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import type { HealthResponse, MeResponse } from "../shared/api";
+import { Card, ErrorBox, Loading, Pill } from "./components/ui";
+import { useApi } from "./lib/api";
+import { thisMonth } from "./lib/format";
+import { EntrySheet } from "./screens/EntrySheet";
+import { Home } from "./screens/Home";
+import { Inbox } from "./screens/Inbox";
+import { Transactions } from "./screens/Transactions";
 
 type Tab = "home" | "transactions" | "inbox" | "reports" | "settings";
 
@@ -11,61 +18,56 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "settings", label: "설정", icon: "⚙" },
 ];
 
-// 설계서 §4: 초기 홈 화면 4개 카드
-const HOME_CARDS = ["이번 달 공동 지출", "내 개인 지출", "계좌·카드별 잔액", "최근 거래 5건"];
+const LEDGER_KEY = "ledgerId";
 
-function useHealth() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [failed, setFailed] = useState(false);
+/** 주소 끝 #탭 으로 현재 탭을 기억한다(새로고침·뒤로가기 유지) */
+function useHashTab(): [Tab, (t: Tab) => void] {
+  const read = () => {
+    const h = location.hash.slice(1) as Tab;
+    return TABS.some((t) => t.id === h) ? h : "home";
+  };
+  const [tab, setTab] = useState<Tab>(read);
   useEffect(() => {
-    fetch("/api/health")
-      .then((r) => r.json() as Promise<HealthResponse>)
-      .then(setHealth)
-      .catch(() => setFailed(true));
+    const on = () => setTab(read());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
   }, []);
-  return { health, failed };
-}
-
-function StatusBadge() {
-  const { health, failed } = useHealth();
-  const text = failed
-    ? "API 연결 실패"
-    : !health
-      ? "연결 확인 중…"
-      : health.db !== "ok"
-        ? "DB 연결 실패"
-        : health.tables === 0
-          ? "DB 연결됨 · 스키마 미적용"
-          : `DB 연결됨 · 테이블 ${health.tables}개`;
-  const tone = failed || health?.db === "error" ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600";
-  return <span className={`rounded-full px-2.5 py-1 text-xs ${tone}`}>{text}</span>;
-}
-
-function Home() {
-  return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      {HOME_CARDS.map((title) => (
-        <section key={title} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-          <h2 className="text-sm font-medium text-slate-500">{title}</h2>
-          <p className="tabular mt-2 text-2xl font-semibold text-slate-300">—</p>
-          <p className="mt-1 text-xs text-slate-400">준비 중</p>
-        </section>
-      ))}
-    </div>
-  );
-}
-
-function Placeholder({ label }: { label: string }) {
-  return (
-    <div className="rounded-2xl bg-white p-8 text-center text-slate-400 shadow-sm ring-1 ring-slate-200">
-      {label} 화면은 준비 중입니다.
-    </div>
-  );
+  return [tab, (t) => (location.hash = t)];
 }
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>("home");
+  const me = useApi<MeResponse>("/me");
+
+  if (me.error?.status === 401) return <Unauthenticated />;
+  if (me.error)
+    return (
+      <div className="p-6">
+        <ErrorBox error={me.error} onRetry={me.reload} />
+      </div>
+    );
+  if (!me.data) return <Loading />;
+  if (me.data.ledgers.length === 0) return <Centered>참여 중인 장부가 없습니다.</Centered>;
+  return <Shell me={me.data} />;
+}
+
+function Shell({ me }: { me: MeResponse }) {
+  const [tab, setTab] = useHashTab();
+  const [ledgerId, setLedgerId] = useState(() => {
+    const saved = localStorage.getItem(LEDGER_KEY);
+    return me.ledgers.some((l) => l.id === saved) ? saved! : me.ledgers[0]!.id;
+  });
+  const [month, setMonth] = useState(thisMonth);
+  const [entryId, setEntryId] = useState<string | null>(null);
+  const closeEntry = useCallback(() => setEntryId(null), []);
+
+  const ledger = me.ledgers.find((l) => l.id === ledgerId)!;
   const current = TABS.find((t) => t.id === tab)!;
+
+  const chooseLedger = (id: string) => {
+    localStorage.setItem(LEDGER_KEY, id);
+    setLedgerId(id);
+    setEntryId(null);
+  };
 
   return (
     <div className="flex h-full">
@@ -84,38 +86,58 @@ export default function App() {
             {t.label}
           </button>
         ))}
+        <div className="mt-auto px-3 text-xs text-slate-400">{me.user.displayName}</div>
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-          <div className="min-w-0">
-            <div className="text-xs text-slate-400">가계부</div>
-            <h1 className="truncate text-base font-semibold">가족 · {current.label}</h1>
+        <header className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
+          <div className="flex min-w-0 items-center gap-2">
+            {me.ledgers.length > 1 ? (
+              <select
+                aria-label="장부 선택"
+                value={ledgerId}
+                onChange={(e) => chooseLedger(e.target.value)}
+                className="max-w-44 truncate rounded-lg border border-slate-200 bg-white py-1 pr-7 pl-2 text-sm font-semibold"
+              >
+                {me.ledgers.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="font-semibold">{ledger.name}</span>
+            )}
+            <h1 className="truncate text-base text-slate-500">{current.label}</h1>
           </div>
-          <StatusBadge />
+          {me.devAuth && <Pill tone="bg-amber-100 text-amber-800">로컬 개발 모드</Pill>}
         </header>
 
         <main className="flex-1 overflow-y-auto p-4 pb-24 md:pb-6">
-          {tab === "home" ? <Home /> : <Placeholder label={current.label} />}
+          {tab === "home" && (
+            <Home
+              key={ledgerId}
+              ledgerId={ledgerId}
+              month={month}
+              onMonth={setMonth}
+              onOpenEntry={setEntryId}
+              onGoInbox={() => setTab("inbox")}
+              onGoTransactions={() => setTab("transactions")}
+            />
+          )}
+          {tab === "transactions" && <Transactions key={ledgerId} ledgerId={ledgerId} month={month} onMonth={setMonth} onOpenEntry={setEntryId} />}
+          {tab === "inbox" && <Inbox key={ledgerId} ledgerId={ledgerId} onOpenEntry={setEntryId} />}
+          {tab === "reports" && <Centered>보고서 화면은 준비 중입니다.</Centered>}
+          {tab === "settings" && <Settings me={me} />}
         </main>
 
-        {/* 거래 추가 빠른 버튼 */}
-        <button
-          aria-label="거래 추가"
-          className="fixed right-5 bottom-20 flex h-14 w-14 items-center justify-center rounded-full bg-teal-700 text-3xl text-white shadow-lg md:bottom-8"
-        >
-          +
-        </button>
-
         {/* 모바일: 하단 탭 */}
-        <nav className="fixed inset-x-0 bottom-0 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden">
+        <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden">
           {TABS.map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
-              className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${
-                tab === t.id ? "font-semibold text-teal-700" : "text-slate-500"
-              }`}
+              className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${tab === t.id ? "font-semibold text-teal-700" : "text-slate-500"}`}
             >
               <span className="text-lg leading-none">{t.icon}</span>
               {t.label}
@@ -123,6 +145,61 @@ export default function App() {
           ))}
         </nav>
       </div>
+
+      {entryId && <EntrySheet key={entryId} ledgerId={ledgerId} entryId={entryId} onClose={closeEntry} />}
+    </div>
+  );
+}
+
+function Centered({ children }: { children: ReactNode }) {
+  return <div className="mx-auto max-w-md p-8 text-center text-sm text-slate-500">{children}</div>;
+}
+
+function Unauthenticated() {
+  return (
+    <div className="mx-auto max-w-lg p-6">
+      <Card title="로그인이 필요합니다">
+        <p className="text-sm text-slate-600">
+          아직 Google/Apple 로그인이 없습니다. 로컬에서 쓰려면 프로젝트 폴더의 <code className="rounded bg-slate-100 px-1">.dev.vars</code>에 개발용
+          사용자 ID를 넣고 개발 서버를 다시 시작하세요.
+        </p>
+        <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">DEV_AUTH_USER_ID=&lt;users.id&gt;</pre>
+        <p className="mt-2 text-xs text-slate-400">이 값은 localhost로 접속할 때만 인정됩니다.</p>
+      </Card>
+    </div>
+  );
+}
+
+function Settings({ me }: { me: MeResponse }) {
+  const health = useApi<HealthResponse>("/health");
+  return (
+    <div className="mx-auto flex max-w-xl flex-col gap-3 text-sm">
+      <Card title="사용자">
+        <div className="font-medium">{me.user.displayName}</div>
+        {me.devAuth && <p className="mt-1 text-xs text-amber-700">로그인 없이 로컬 개발용 사용자로 접속 중입니다.</p>}
+      </Card>
+      <Card title="참여 장부">
+        {me.ledgers.map((l) => (
+          <div key={l.id} className="flex items-center justify-between py-1">
+            <span>{l.name}</span>
+            <span className="flex gap-1">
+              <Pill>{l.kind === "SHARED" ? "공동" : "개인"}</Pill>
+              <Pill>{l.role === "ADMIN" ? "관리자" : "구성원"}</Pill>
+            </span>
+          </div>
+        ))}
+      </Card>
+      <Card title="서버 상태">
+        {health.data ? (
+          <span>
+            DB {health.data.db === "ok" ? "연결됨" : "오류"} · 테이블 {health.data.tables}개
+          </span>
+        ) : health.error ? (
+          <span className="text-rose-600">API 연결 실패</span>
+        ) : (
+          <span className="text-slate-400">확인 중…</span>
+        )}
+      </Card>
     </div>
   );
 }

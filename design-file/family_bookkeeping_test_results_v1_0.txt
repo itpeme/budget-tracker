@@ -1,0 +1,126 @@
+PASS 01 exact 32 table names vs design
+PASS 02 ledger creator auto admin
+PASS 03 active member access
+PASS 04 pending outsider cross-ledger deny (auth query)
+PASS 05 member not administrator (auth query)
+PASS 06 last admin downgrade [blocked: last active administrator]
+PASS 07 last admin disabled [blocked: cannot disable last admin]
+PASS 08 invitation reused [blocked: invitation already consumed or revoked]
+PASS 09 expired invitation cannot issue [blocked: invalid new invitation]
+PASS 10 ordinary member cannot approve [blocked: admin approval required]
+PASS 11 direct active membership blocked [blocked: membership must start pending]
+PASS 12 pending without invite blocked [blocked: consumed invite required]
+PASS 13 member cannot create invite [blocked: active admin required]
+PASS 14 provider subject unique [blocked: existing alternate identity]
+PASS 15 one user can link Apple separately
+PASS 16 outsider creates journal [blocked: active member required]
+PASS 17 pending creates journal [blocked: active member required]
+PASS 18 cross ledger creator [blocked: active member required]
+PASS 19 posted direct insert [blocked: insert draft first]
+PASS 20 hierarchy cycle [blocked: account hierarchy cycle]
+PASS 21 wrong account parent type [blocked: parent must be same-type group]
+PASS 22 cross ledger parent [blocked: parent must be same-type group]
+PASS 23 member balanced card expense posts
+PASS 24 posted header edit [blocked: journal_entries immutable]
+PASS 25 posted line edit [blocked: posted or closed entry immutable]
+PASS 26 posted allocation edit [blocked: posted or closed entry immutable]
+PASS 27 posted line delete [blocked: posted or closed entry immutable]
+PASS 28 posted line insert [blocked: posted or closed entry immutable]
+PASS 29 move draft line into posted entry [blocked: posted or closed entry immutable]
+PASS 30 cross ledger account [blocked: FOREIGN KEY constraint failed]
+PASS 31 zero line [blocked: CHECK constraint failed: (debit_minor>0 AND credit_minor=0) OR (credit_minor>0 AND debit_minor=0)]
+PASS 32 negative debit [blocked: CHECK constraint failed: (debit_minor>0 AND credit_minor=0) OR (credit_minor>0 AND debit_minor=0)]
+PASS 33 noninteger debit [blocked: cannot store REAL value in INTEGER column journal_lines.debit_minor]
+PASS 34 both debit credit [blocked: CHECK constraint failed: (debit_minor>0 AND credit_minor=0) OR (credit_minor>0 AND debit_minor=0)]
+PASS 35 unbalanced entry [blocked: unbalanced entry]
+PASS 36 fewer than two lines [blocked: minimum two lines]
+PASS 37 group account posting [blocked: account not postable on transaction date]
+PASS 38 closed account posting [blocked: account not postable on transaction date]
+PASS 39 allocation sum mismatch [blocked: expense allocation mismatch]
+PASS 40 other ledger member allocation [blocked: FOREIGN KEY constraint failed]
+PASS 41 allocation on nonexpense [blocked: allocation requires expense line]
+PASS 42 card payment posts without expense
+PASS 43 payment does not double count expense
+PASS 44 transfer posts
+PASS 45 loan split posting
+PASS 46 loan principal excluded from expenses
+PASS 47 member cannot create reversal [blocked: admin required for special entry]
+PASS 48 wrong reversal amount [blocked: reversal must exactly invert accounts]
+PASS 49 wrong reversal attribution [blocked: reversal attribution mismatch]
+PASS 50 exact full reversal
+PASS 51 duplicate full reversal [blocked: UNIQUE constraint failed: journal_entries.ledger_id, journal_entries.reversed_entry_id]
+PASS 52 reversal net expense
+PASS 53 insert closed date [blocked: closed period]
+PASS 54 move draft to closed date [blocked: closed period]
+PASS 55 overlapping close [blocked: overlapping closed period]
+PASS 56 ordinary member cannot close [blocked: active admin required]
+PASS 57 close with drafts [blocked: unposted entries in period]
+PASS 58 future cannot post [blocked: future transaction]
+PASS 59 identical file batch [blocked: existing alternate identity]
+PASS 60 identical fingerprint legal distinct observations
+PASS 61 exact provider id duplicate [blocked: existing alternate identity]
+PASS 62 exact onblur id duplicate [blocked: existing alternate identity]
+PASS 63 identical source file row [blocked: existing alternate identity]
+PASS 64 original signed zero values preserved
+PASS 65 raw evidence immutable [blocked: raw source immutable]
+PASS 66 raw deletion blocked [blocked: retain original source]
+PASS 67 import without source cannot post [blocked: import entry requires source]
+PASS 68 transitive duplicate third source different journal [blocked: source group already linked elsewhere]
+PASS 69 merge two already linked groups [blocked: confirmed group has multiple journal entries]
+PASS 70 candidate confirmation transitive conflict [blocked: confirmed group has multiple journal entries]
+PASS 71 single source cannot link twice [blocked: existing alternate identity]
+PASS 72 link move across duplicate groups [blocked: source group already linked elsewhere]
+PASS 73 zero source not a journal event [blocked: zero source is evidence only; no posting link]
+PASS 74 three source observations one journal posted
+PASS 75 posted source link cannot delete [blocked: posted linkage immutable]
+PASS 76 confirmed match cannot modify [blocked: transaction_matches immutable]
+PASS 77 member cannot confirm match [blocked: active admin required]
+PASS 78 transfer sides cannot post separately [blocked: source group already linked elsewhere]
+PASS 79 linked transfer posts once
+PASS 80 valuation supersession
+PASS 81 unvalued insurance not zero value
+PASS 82 insurance valuation substitutes not adds
+PASS 83 incorrect policy supersession [blocked: valuation supersedes wrong policy/date]
+PASS 84 confirmed valuation immutable [blocked: insurance_valuations immutable]
+PASS 85 normal member valuation confirm [blocked: active admin required]
+PASS 86 old recurrence not regenerated [blocked: inactive or past recurrence]
+PASS 87 duplicate recurrence date [blocked: UNIQUE constraint failed: recurring_occurrences.ledger_id, recurring_occurrences.rule_id, recurring_occurrences.expected_date]
+PASS 88 unknown balance not zero
+PASS 89 cannot approve missing balance [blocked: CHECK constraint failed: state NOT IN ('APPROVED','ADJUSTED') OR (approved_by IS NOT NULL AND source_balance_minor IS NOT NULL AND evidence_ref IS NOT NULL)]
+PASS 90 mapping target cross ledger [blocked: invalid mapping target]
+PASS 91 member cannot approve correction [blocked: active admin required]
+PASS 92 admin approves linked reversal
+PASS 93 audit append only [blocked: audit_logs immutable]
+PASS 94 integrity check
+PASS 95 foreign key check
+PASS 96 REPLACE cannot overwrite posted header [blocked: existing id; use explicit update]
+PASS 97 REPLACE cannot delete raw source alternate key [blocked: existing alternate identity]
+PASS 98 REPLACE cannot silently replace source link [blocked: existing alternate identity]
+PASS 99 REPLACE cannot replace linked login subject [blocked: existing alternate identity]
+PASS 100 REPLACE cannot rewrite active member [blocked: existing alternate identity]
+PASS 101 invite expires before consumption [blocked: invalid invite consumption]
+PASS 102 expired invitation has no pending membership
+PASS 103 member cannot post another creator draft [blocked: only own new entry or admin]
+PASS 104 unknown payment mode prevents posting [blocked: unresolved or future source]
+PASS 105 verified payment mode permits posting
+PASS 106 future source cannot post via old entry date [blocked: unresolved or future source]
+PASS 107 opening record not linked to ordinary transaction [blocked: source kind or status incompatible]
+PASS 108 opening only once
+PASS 109 rollback all statements after invalid posting
+PASS 110 verified baseline plus actual premium markers
+PASS 111 unknown premium baseline remains NULL
+PASS 112 prebaseline premiums not double counted
+PASS 113 installment principal cannot exceed original purchase [blocked: installments exceed purchase principal]
+PASS 114 installment cannot be paid by purchase itself [blocked: invalid installment payment]
+PASS 115 installment actual payment links to posted settlement
+PASS 116 paid installment immutable [blocked: installment_schedules immutable]
+PASS 117 final foreign key check
+PASS 118 final integrity check
+PASS 119 payment observations cannot create separate settlement [blocked: source group already linked elsewhere]
+PASS 120 purchase and settlement can remain related distinct events
+PASS 121 reversal cannot be backdated into closed period [blocked: closed period]
+PASS 122 reversal in subsequent open period
+PASS 123 final FK integrity after settlement
+PASS 124 final DB integrity after settlement
+
+SQLite 3.46.1: 124 passed, 0 failed
