@@ -1,38 +1,139 @@
-import { useEffect } from "react";
-import type { EntryDetail, SourceInfo } from "../../shared/api";
+import { useState } from "react";
+import type { EntryDetail, SourceInfo, WriteResult } from "../../shared/api";
+import { Sheet } from "../components/Sheet";
 import { ErrorBox, Loading, Pill, StatusPill } from "../components/ui";
-import { useApi } from "../lib/api";
-import { ATTRIBUTION_LABEL, KIND_LABEL, ORIGIN_LABEL, dayLabel, won } from "../lib/format";
+import { apiSend, failureText, useApi } from "../lib/api";
+import { ATTRIBUTION_LABEL, KIND_LABEL, ORIGIN_LABEL, dayLabel, todayKst, won } from "../lib/format";
 
-/** 전표 상세(오른쪽/아래에서 올라오는 패널). 읽기 전용 */
-export function EntrySheet({ ledgerId, entryId, onClose }: { ledgerId: string; entryId: string; onClose: () => void }) {
+interface Props {
+  ledgerId: string;
+  entryId: string;
+  isAdmin: boolean;
+  onClose: () => void;
+  /** 확정·삭제·취소 후: 화면 갱신과 알림 */
+  onChanged: (message: string) => void;
+  onOpenEntry: (id: string) => void;
+}
+
+/** 전표 상세 + 초안 확정·삭제, 확정 전표 취소 */
+export function EntrySheet({ ledgerId, entryId, isAdmin, onClose, onChanged, onOpenEntry }: Props) {
   const { data, error, loading, reload } = useApi<EntryDetail>(`/ledgers/${ledgerId}/entries/${entryId}`);
+  const actions = data && !loading ? (
+    <Actions entry={data} ledgerId={ledgerId} isAdmin={isAdmin} onOpenEntry={onOpenEntry}
+      onDone={(msg, closed) => { onChanged(msg); if (closed) onClose(); else reload(); }} />
+  ) : null;
+  return (
+    <Sheet title="전표 상세" onClose={onClose} footer={actions}>
+      {error ? <ErrorBox error={error} onRetry={reload} /> : !data || loading ? <Loading /> : <Detail entry={data} />}
+    </Sheet>
+  );
+}
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+function Actions({ entry, ledgerId, isAdmin, onDone, onOpenEntry }: {
+  entry: EntryDetail; ledgerId: string; isAdmin: boolean; onDone: (msg: string, closed: boolean) => void; onOpenEntry: (id: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [reversing, setReversing] = useState(false);
+  const [revDate, setRevDate] = useState(() => (todayKst() < entry.date ? entry.date : todayKst()));
+  const [reason, setReason] = useState("");
+  const base = `/ledgers/${ledgerId}/entries/${entry.id}`;
+
+  const act = async (fn: () => Promise<unknown>, msg: string, closed = false) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await fn();
+      onDone(msg, closed);
+    } catch (e) {
+      setMessage(failureText(e));
+      setBusy(false);
+    }
+  };
+
+  const draft = entry.status !== "POSTED";
+  const canPost = draft && (entry.createdByMe || isAdmin);
+  const canDelete = draft && entry.origin === "MANUAL" && (entry.createdByMe || isAdmin);
+  const canReverse = !draft && isAdmin && entry.kind !== "REVERSAL" && !entry.reversedBy;
+  const btn = "rounded-xl px-4 py-2.5 text-sm disabled:opacity-50";
+
+  const links = (
+    <>
+      {entry.reversedBy && (
+        <button onClick={() => onOpenEntry(entry.reversedBy!.id)} className="text-sm text-teal-700 hover:underline">
+          {entry.reversedBy.status === "POSTED" ? "취소된 전표입니다 · 취소 전표 보기 ›" : "취소 전표 초안이 있습니다 · 보기 ›"}
+        </button>
+      )}
+      {entry.reversesEntryId && (
+        <button onClick={() => onOpenEntry(entry.reversesEntryId!)} className="text-sm text-teal-700 hover:underline">
+          원거래 보기 ›
+        </button>
+      )}
+    </>
+  );
+
+  if (!canPost && !canDelete && !canReverse) {
+    const why = draft ? "다른 사람이 만든 초안은 관리자만 확정할 수 있습니다." : !isAdmin && entry.kind !== "REVERSAL" && !entry.reversedBy ? "확정 전표 취소는 관리자만 할 수 있습니다." : null;
+    if (!why && !entry.reversedBy && !entry.reversesEntryId) return null;
+    return <div className="flex flex-col items-start gap-1">{links}{why && <p className="text-xs text-slate-400">{why}</p>}</div>;
+  }
 
   return (
-    <div className="fixed inset-0 z-30 flex items-end justify-center bg-slate-900/30 md:items-stretch md:justify-end" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="전표 상세"
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl md:max-h-none md:w-[28rem] md:rounded-none"
-      >
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
-          <span className="text-sm text-slate-500">전표 상세</span>
-          <button onClick={onClose} aria-label="닫기" className="h-8 w-8 rounded-full text-xl text-slate-400 hover:bg-slate-100">
-            ×
-          </button>
+    <div className="flex flex-col gap-2">
+      {links}
+      {message && <div role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{message}</div>}
+      {reversing ? (
+        <form
+          className="flex flex-col gap-2 text-sm"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act(async () => {
+              const r = await apiSend<WriteResult>("POST", `${base}/reverse`, { date: revDate, reason });
+              onOpenEntry(r.id);
+            }, "취소 전표를 만들어 확정했습니다.");
+          }}
+        >
+          <p className="text-xs text-slate-500">원거래는 그대로 두고, 정반대 분개를 새로 만들어 확정합니다. 잘못된 거래라면 취소 후 다시 입력하세요.</p>
+          <label className="flex items-center justify-between gap-2">
+            <span className="text-xs text-slate-500">취소 날짜</span>
+            <input type="date" value={revDate} min={entry.date} onChange={(e) => e.target.value && setRevDate(e.target.value)}
+              className="rounded-lg border border-slate-200 px-2 py-1" />
+          </label>
+          <textarea required value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} rows={2}
+            placeholder="취소 사유 (예: 중복 입력, 금액 오류)" className="rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-teal-600" />
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setReversing(false)} className={`${btn} flex-1 ring-1 ring-slate-200`}>그만두기</button>
+            <button disabled={busy || !reason.trim()} className={`${btn} flex-[2] bg-rose-600 font-semibold text-white`}>
+              {busy ? "처리 중…" : "취소 전표 확정"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="flex gap-2">
+          {canDelete && (
+            <button disabled={busy} className={`${btn} flex-1 text-rose-600 ring-1 ring-slate-200 hover:bg-rose-50`}
+              onClick={() => confirm("이 초안을 삭제할까요?") && void act(() => apiSend("DELETE", base), "초안을 삭제했습니다.", true)}>
+              삭제
+            </button>
+          )}
+          {canPost && (
+            <button disabled={busy} className={`${btn} flex-[2] bg-teal-700 font-semibold text-white hover:bg-teal-800`}
+              onClick={() => {
+                // 시작 잔액·이전 조정 같은 특수 전표는 금액을 확인한 뒤 확정하도록 한 번 더 묻는다
+                if (entry.kind !== "NORMAL" && !confirm(`${KIND_LABEL[entry.kind] ?? entry.kind} 전표입니다. 금액과 계정을 확인했나요?
+확정하면 고칠 수 없고 취소 전표로만 되돌릴 수 있습니다.`)) return;
+                void act(() => apiSend("POST", `${base}/post`, {}), "확정했습니다.");
+              }}>
+              {busy ? "처리 중…" : "확정"}
+            </button>
+          )}
+          {canReverse && (
+            <button className={`${btn} flex-1 text-rose-600 ring-1 ring-slate-200 hover:bg-rose-50`} onClick={() => setReversing(true)}>
+              취소 전표 만들기
+            </button>
+          )}
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          {error ? <ErrorBox error={error} onRetry={reload} /> : !data || loading ? <Loading /> : <Detail entry={data} />}
-        </div>
-      </div>
+      )}
     </div>
   );
 }

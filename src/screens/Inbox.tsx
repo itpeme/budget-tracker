@@ -6,9 +6,9 @@ import { SourceCard } from "./EntrySheet";
 
 const STEP = 30;
 
-/** 검토함: 확정되지 않은 전표와, 전표로 만들지 못한 원본. 지금은 보기만 한다(수정·확정은 이후 단계). */
-export function Inbox({ ledgerId, onOpenEntry }: { ledgerId: string; onOpenEntry: (id: string) => void }) {
-  const { data, error, reload } = useApi<InboxResponse>(`/ledgers/${ledgerId}/inbox`);
+/** 검토함: 확정되지 않은 전표와, 전표로 만들지 못한 원본. 초안은 상세 패널에서 확정·삭제한다. */
+export function Inbox({ ledgerId, version, onOpenEntry }: { ledgerId: string; version: number; onOpenEntry: (id: string) => void }) {
+  const { data, error, reload } = useApi<InboxResponse>(`/ledgers/${ledgerId}/inbox`, version);
   const [srcShown, setSrcShown] = useState(STEP);
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
@@ -17,7 +17,7 @@ export function Inbox({ ledgerId, onOpenEntry }: { ledgerId: string; onOpenEntry
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-3">
       <p className="text-xs text-slate-400">
-        읽기 전용입니다. 초안 확정·원본 연결은 이후 단계(AI 보정 포함)에서 추가됩니다.
+        초안을 누르면 확정할 수 있고, 직접 입력한 초안은 삭제할 수도 있습니다. 원본 연결·수정은 이후 단계(AI 보정 포함)에서 추가됩니다.
       </p>
 
       <Card title={`초안 전표 ${data.drafts.length}건`}>

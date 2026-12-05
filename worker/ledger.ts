@@ -1,6 +1,8 @@
-// 장부 읽기 API (로그인 없이 로컬 개발용 사용자로 접근; 쓰기 기능 없음).
+// 장부 읽기 API. 쓰기는 ./write.ts
 import { Hono } from "hono";
 import type {
+  AccountOption,
+  AccountsResponse,
   ApiError,
   BalanceRow,
   EntryDetail,
@@ -13,6 +15,7 @@ import type {
   TransactionsResponse,
 } from "../shared/api";
 import { type AppEnv, requireLedgerMember } from "./auth";
+import { writeRoutes } from "./write";
 
 type DB = D1Database;
 
@@ -122,6 +125,30 @@ function toSource(r: SourceRow, evidence: Map<string, Evidence>): SourceInfo {
 // ---------------------------------------------------------------- 라우트
 export const ledgerRoutes = new Hono<AppEnv>();
 ledgerRoutes.use("/:ledgerId/*", requireLedgerMember);
+ledgerRoutes.route("/", writeRoutes);
+
+/** 입력 화면용 계정·구성원 목록 */
+ledgerRoutes.get("/:ledgerId/accounts", async (c) => {
+  const db = c.env.DB, L = c.get("ledgerId"), me = c.get("memberId");
+  const [accts, members] = await db.batch([
+    db.prepare(`SELECT a.id, a.name, ${ACCOUNT_LABEL} AS label, a.type, a.subtype, a.parent_id, a.is_postable, a.status, a.opened_on, a.closed_on
+                FROM accounts a LEFT JOIN accounts p ON p.ledger_id=a.ledger_id AND p.id=a.parent_id
+                WHERE a.ledger_id=? ORDER BY a.type, coalesce(p.code, a.code), p.code IS NOT NULL, a.code`).bind(L),
+    db.prepare(`SELECT m.id, u.display_name, m.role FROM ledger_members m JOIN users u ON u.id=m.user_id
+                WHERE m.ledger_id=? AND m.status='ACTIVE' AND u.status='ACTIVE' ORDER BY m.role, u.display_name`).bind(L),
+  ]);
+  return c.json<AccountsResponse>({
+    accounts: (accts!.results as {
+      id: string; name: string; label: string; type: AccountOption["type"]; subtype: string; parent_id: string | null;
+      is_postable: number; status: string; opened_on: string | null; closed_on: string | null;
+    }[]).map((a) => ({
+      id: a.id, name: a.name, label: a.label, type: a.type, subtype: a.subtype, parentId: a.parent_id,
+      usable: a.is_postable === 1 && a.status === "ACTIVE", openedOn: a.opened_on, closedOn: a.closed_on,
+    })),
+    members: (members!.results as { id: string; display_name: string; role: "ADMIN" | "MEMBER" }[])
+      .map((m) => ({ id: m.id, name: m.display_name, role: m.role, isMe: m.id === me })),
+  });
+});
 
 ledgerRoutes.get("/:ledgerId/home", async (c) => {
   const db = c.env.DB, L = c.get("ledgerId"), me = c.get("memberId");
@@ -215,21 +242,27 @@ ledgerRoutes.get("/:ledgerId/transactions", async (c) => {
 
 ledgerRoutes.get("/:ledgerId/entries/:entryId", async (c) => {
   const db = c.env.DB, L = c.get("ledgerId"), id = c.req.param("entryId");
-  const e = await db.prepare(`SELECT ${ENTRY_COLS}, e.memo, e.correction_reason FROM journal_entries e WHERE e.ledger_id=? AND e.id=?`)
-    .bind(L, id).first<EntryRow & { memo: string | null; correction_reason: string | null }>();
+  const e = await db.prepare(`SELECT ${ENTRY_COLS}, e.memo, e.correction_reason, e.created_by, e.reversed_entry_id
+                              FROM journal_entries e WHERE e.ledger_id=? AND e.id=?`)
+    .bind(L, id).first<EntryRow & { memo: string | null; correction_reason: string | null; created_by: string; reversed_entry_id: string | null }>();
   if (!e) return c.json<ApiError>({ error: "not_found" }, 404);
-  const [allocs, sources] = await db.batch([
+  const [allocs, sources, reversal] = await db.batch([
     db.prepare(`SELECT l.line_no, x.attribution_type, x.amount_minor FROM expense_allocations x
                 JOIN journal_lines l ON l.ledger_id=x.ledger_id AND l.id=x.journal_line_id
                 WHERE x.ledger_id=? AND l.entry_id=? ORDER BY l.line_no`).bind(L, id),
     db.prepare(`SELECT ${SOURCE_COLS} FROM journal_source_links k JOIN source_transactions s ON s.ledger_id=k.ledger_id AND s.id=k.source_transaction_id
                 WHERE k.ledger_id=? AND k.journal_entry_id=?`).bind(L, id),
+    db.prepare(`SELECT id, status FROM journal_entries WHERE ledger_id=? AND reversed_entry_id=?
+                ORDER BY status='POSTED' DESC, created_at LIMIT 1`).bind(L, id),
   ]);
   const [summary] = await withLines(db, L, [e]);
+  const rev = reversal!.results[0] as { id: string; status: EntryStatus } | undefined;
   const srcRows = sources!.results as SourceRow[];
   const evidence = await evidenceFor(db, L, srcRows.map((r) => r.id));
   return c.json<EntryDetail>({
     ...summary!, memo: e.memo, correctionReason: e.correction_reason,
+    createdByMe: e.created_by === c.get("userId"), reversesEntryId: e.reversed_entry_id,
+    reversedBy: rev ? { id: rev.id, status: rev.status } : null,
     allocations: (allocs!.results as { line_no: number; attribution_type: string; amount_minor: number }[])
       .map((a) => ({ lineNo: a.line_no, attribution: a.attribution_type, amount: a.amount_minor })),
     sources: srcRows.map((r) => toSource(r, evidence)),

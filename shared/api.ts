@@ -9,7 +9,9 @@ export interface HealthResponse {
 }
 
 export interface ApiError {
-  error: "unauthenticated" | "not_found" | "bad_request";
+  /** rejected: 장부 규칙(DB 트리거·제약)이 거절함, conflict: 이미 처리됨 */
+  error: "unauthenticated" | "forbidden" | "not_found" | "bad_request" | "rejected" | "conflict";
+  /** 사용자에게 보여 줄 한국어 설명 */
   message?: string;
 }
 
@@ -108,6 +110,12 @@ export interface SourceInfo {
 export interface EntryDetail extends EntrySummary {
   memo: string | null;
   correctionReason: string | null;
+  /** 내가 만든 전표인지(초안 확정·삭제 권한 판단) */
+  createdByMe: boolean;
+  /** 이 전표가 취소한 원거래 */
+  reversesEntryId: string | null;
+  /** 이 전표를 취소한 전표(초안 포함) */
+  reversedBy: { id: string; status: EntryStatus } | null;
   allocations: { lineNo: number; attribution: string; amount: number }[];
   sources: SourceInfo[];
 }
@@ -115,4 +123,71 @@ export interface EntryDetail extends EntrySummary {
 export interface InboxResponse {
   drafts: (EntrySummary & { reasons: string[] })[];
   sources: SourceInfo[];
+}
+
+// ---------------------------------------------------------------- 쓰기
+
+export interface AccountOption {
+  id: string;
+  name: string;
+  /** "식비 > 외식" */
+  label: string;
+  type: AccountType;
+  subtype: string;
+  parentId: string | null;
+  /** 상위(집계) 계정이 아니고 사용 중인 계정 */
+  usable: boolean;
+  openedOn: string | null;
+  closedOn: string | null;
+}
+
+export interface MemberOption {
+  id: string;
+  name: string;
+  role: "ADMIN" | "MEMBER";
+  isMe: boolean;
+}
+
+export interface AccountsResponse {
+  accounts: AccountOption[];
+  members: MemberOption[];
+}
+
+export type Attribution = "SHARED" | "PERSONAL" | "UNKNOWN";
+
+export interface NewEntryLine {
+  accountId: string;
+  debit: number;
+  credit: number;
+}
+
+export interface NewAllocation {
+  /** lines 배열의 1부터 시작하는 번호 */
+  lineNo: number;
+  attribution: Attribution;
+  /** PERSONAL일 때 장부 구성원 ID */
+  memberId?: string | null;
+  amount: number;
+}
+
+export interface CreateEntryRequest {
+  date: string;
+  time?: string | null;
+  title: string;
+  memo?: string | null;
+  lines: NewEntryLine[];
+  /** 비용 계정 행마다 합계가 그 행 금액과 같아야 한다 */
+  allocations: NewAllocation[];
+  /** true면 저장과 동시에 확정(실패하면 아무것도 저장하지 않음) */
+  post: boolean;
+}
+
+export interface ReverseEntryRequest {
+  date: string;
+  reason: string;
+}
+
+export interface WriteResult {
+  id: string;
+  status: EntryStatus;
 }

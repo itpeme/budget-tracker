@@ -2,24 +2,12 @@ import { useState } from "react";
 import type { BalanceRow, HomeResponse } from "../../shared/api";
 import { Card, EntryRow, ErrorBox, Loading, Money, MonthNav, Pill } from "../components/ui";
 import { useApi } from "../lib/api";
-import { monthLabel } from "../lib/format";
-
-const SUBTYPE_LABEL: Record<string, string> = {
-  BANK: "입출금",
-  BANK_LEGACY: "입출금(이전)",
-  SAVINGS: "저축·적금",
-  INSURANCE: "보험",
-  INVESTMENT_LEGACY: "투자",
-  HOUSING_DEPOSIT: "보증금",
-  RECEIVABLE: "받을 돈",
-  CARD_PAYABLE: "카드",
-  LOAN: "대출",
-  PRIVATE_BORROWING: "개인 차입",
-  GENERAL: "기타",
-};
+import { SUBTYPE_LABEL, monthLabel } from "../lib/format";
 
 interface Props {
   ledgerId: string;
+  /** 쓰기 후 다시 읽기 위한 번호 */
+  version: number;
   month: string;
   onMonth: (m: string) => void;
   onOpenEntry: (id: string) => void;
@@ -27,8 +15,8 @@ interface Props {
   onGoTransactions: () => void;
 }
 
-export function Home({ ledgerId, month, onMonth, onOpenEntry, onGoInbox, onGoTransactions }: Props) {
-  const { data, error, loading, reload } = useApi<HomeResponse>(`/ledgers/${ledgerId}/home?month=${month}`);
+export function Home({ ledgerId, version, month, onMonth, onOpenEntry, onGoInbox, onGoTransactions }: Props) {
+  const { data, error, loading, reload } = useApi<HomeResponse>(`/ledgers/${ledgerId}/home?month=${month}`, version);
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-3">

@@ -66,3 +66,23 @@ export function entryFlow(e: EntrySummary): string {
     [...new Set(e.lines.filter((l) => l[side] > 0).map((l) => l.account))].join(", ") || "—";
   return `${names("debit")} ← ${names("credit")}`;
 }
+
+/** 자산·부채 계정 세부 유형 */
+export const SUBTYPE_LABEL: Record<string, string> = {
+  BANK: "입출금",
+  BANK_LEGACY: "입출금(이전)",
+  SAVINGS: "저축·적금",
+  INSURANCE: "보험",
+  INVESTMENT_LEGACY: "투자",
+  HOUSING_DEPOSIT: "보증금",
+  RECEIVABLE: "받을 돈",
+  CARD_PAYABLE: "카드",
+  LOAN: "대출",
+  PRIVATE_BORROWING: "개인 차입",
+  GENERAL: "기타",
+};
+
+/** 한국 시간 기준 오늘 'YYYY-MM-DD' */
+export function todayKst(now = new Date()): string {
+  return new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
+}

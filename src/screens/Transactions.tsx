@@ -15,12 +15,13 @@ const PAGE = 50;
 
 interface Props {
   ledgerId: string;
+  version: number;
   month: string;
   onMonth: (m: string) => void;
   onOpenEntry: (id: string) => void;
 }
 
-export function Transactions({ ledgerId, month, onMonth, onOpenEntry }: Props) {
+export function Transactions({ ledgerId, version, month, onMonth, onOpenEntry }: Props) {
   const [allMonths, setAllMonths] = useState(false);
   const [status, setStatus] = useState<StatusFilter>("POSTED");
   const [input, setInput] = useState("");
@@ -62,7 +63,7 @@ export function Transactions({ ledgerId, month, onMonth, onOpenEntry }: Props) {
   useEffect(() => {
     setItems([]);
     load(0);
-  }, [ledgerId, month, allMonths, status, q, nonce]);
+  }, [ledgerId, month, allMonths, status, q, nonce, version]);
 
   // 날짜별 묶음
   const days: [string, EntrySummary[]][] = [];

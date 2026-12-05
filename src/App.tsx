@@ -3,6 +3,7 @@ import type { HealthResponse, MeResponse } from "../shared/api";
 import { Card, ErrorBox, Loading, Pill } from "./components/ui";
 import { useApi } from "./lib/api";
 import { thisMonth } from "./lib/format";
+import { EntryForm } from "./screens/EntryForm";
 import { EntrySheet } from "./screens/EntrySheet";
 import { Home } from "./screens/Home";
 import { Inbox } from "./screens/Inbox";
@@ -59,6 +60,20 @@ function Shell({ me }: { me: MeResponse }) {
   const [month, setMonth] = useState(thisMonth);
   const [entryId, setEntryId] = useState<string | null>(null);
   const closeEntry = useCallback(() => setEntryId(null), []);
+  const [adding, setAdding] = useState(false);
+  const closeForm = useCallback(() => setAdding(false), []);
+  // 쓰기 후 화면들이 다시 읽도록 올리는 번호
+  const [version, setVersion] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2500);
+    return () => clearTimeout(t);
+  }, [toast]);
+  const changed = useCallback((msg: string) => {
+    setVersion((v) => v + 1);
+    setToast(msg);
+  }, []);
 
   const ledger = me.ledgers.find((l) => l.id === ledgerId)!;
   const current = TABS.find((t) => t.id === tab)!;
@@ -118,6 +133,7 @@ function Shell({ me }: { me: MeResponse }) {
             <Home
               key={ledgerId}
               ledgerId={ledgerId}
+              version={version}
               month={month}
               onMonth={setMonth}
               onOpenEntry={setEntryId}
@@ -125,11 +141,20 @@ function Shell({ me }: { me: MeResponse }) {
               onGoTransactions={() => setTab("transactions")}
             />
           )}
-          {tab === "transactions" && <Transactions key={ledgerId} ledgerId={ledgerId} month={month} onMonth={setMonth} onOpenEntry={setEntryId} />}
-          {tab === "inbox" && <Inbox key={ledgerId} ledgerId={ledgerId} onOpenEntry={setEntryId} />}
+          {tab === "transactions" && <Transactions key={ledgerId} ledgerId={ledgerId} version={version} month={month} onMonth={setMonth} onOpenEntry={setEntryId} />}
+          {tab === "inbox" && <Inbox key={ledgerId} ledgerId={ledgerId} version={version} onOpenEntry={setEntryId} />}
           {tab === "reports" && <Centered>보고서 화면은 준비 중입니다.</Centered>}
           {tab === "settings" && <Settings me={me} />}
         </main>
+
+        {/* 거래 추가 빠른 버튼 */}
+        <button
+          aria-label="거래 추가"
+          onClick={() => setAdding(true)}
+          className="fixed right-5 bottom-20 z-10 flex h-14 w-14 items-center justify-center rounded-full bg-teal-700 text-3xl text-white shadow-lg hover:bg-teal-800 md:bottom-8"
+        >
+          +
+        </button>
 
         {/* 모바일: 하단 탭 */}
         <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden">
@@ -146,7 +171,22 @@ function Shell({ me }: { me: MeResponse }) {
         </nav>
       </div>
 
-      {entryId && <EntrySheet key={entryId} ledgerId={ledgerId} entryId={entryId} onClose={closeEntry} />}
+      {entryId && (
+        <EntrySheet key={entryId} ledgerId={ledgerId} entryId={entryId} isAdmin={ledger.role === "ADMIN"}
+          onClose={closeEntry} onChanged={changed} onOpenEntry={setEntryId} />
+      )}
+      {adding && (
+        <EntryForm key={ledgerId} ledgerId={ledgerId} onClose={closeForm}
+          onSaved={(r) => {
+            setAdding(false);
+            changed(r.status === "POSTED" ? "확정했습니다." : "초안으로 저장했습니다.");
+          }} />
+      )}
+      {toast && (
+        <div role="status" className="fixed inset-x-0 top-16 z-40 mx-auto w-fit rounded-full bg-slate-900/90 px-4 py-2 text-sm text-white shadow-lg">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
