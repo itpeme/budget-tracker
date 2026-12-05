@@ -12,7 +12,8 @@
 | 명령 | 내용 |
 |---|---|
 | `npm run dev` | 개발 서버 (React + Worker + 로컬 D1을 함께 실행) |
-| `npm run typecheck` | 타입 검사 (앱 / Worker / 설정) |
+| `npm run typecheck` | 타입 검사 (앱 / Worker / 설정 / 테스트) |
+| `npm test` | 스키마 회귀 검사 124개를 workerd 안의 D1에서 실행 (`migrations/` 적용, 가상 데이터) |
 | `npm run build` | 배포용 빌드 (`dist/`) |
 | `npm run cf-typegen` | `wrangler.jsonc` 변경 후 Worker 타입 재생성 |
 | `npm run db:migrate:local` | 로컬 D1에 `migrations/` 적용 (0001 = 설계 스키마 v1.0) |
