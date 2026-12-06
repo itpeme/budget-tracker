@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import type { EntryDetail, HealthResponse, MeResponse } from "../shared/api";
+import type { EntryDetail, MeResponse } from "../shared/api";
 import { Card, ErrorBox, Loading, Pill } from "./components/ui";
 import { useApi } from "./lib/api";
 import { thisMonth } from "./lib/format";
@@ -7,6 +7,8 @@ import { EntryForm } from "./screens/EntryForm";
 import { EntrySheet } from "./screens/EntrySheet";
 import { Home } from "./screens/Home";
 import { Inbox } from "./screens/Inbox";
+import { Reports } from "./screens/Reports";
+import { Settings } from "./screens/Settings";
 import { Transactions } from "./screens/Transactions";
 
 type Tab = "home" | "transactions" | "inbox" | "reports" | "settings";
@@ -146,8 +148,11 @@ function Shell({ me }: { me: MeResponse }) {
           )}
           {tab === "transactions" && <Transactions key={ledgerId} ledgerId={ledgerId} version={version} month={month} onMonth={setMonth} onOpenEntry={setEntryId} />}
           {tab === "inbox" && <Inbox key={ledgerId} ledgerId={ledgerId} version={version} onOpenEntry={setEntryId} />}
-          {tab === "reports" && <Centered>보고서 화면은 준비 중입니다.</Centered>}
-          {tab === "settings" && <Settings me={me} />}
+          {tab === "reports" && (
+            <Reports key={ledgerId} ledgerId={ledgerId} version={version} isAdmin={ledger.role === "ADMIN"}
+              onGoSettings={() => setTab("settings")} onGoInbox={() => setTab("inbox")} />
+          )}
+          {tab === "settings" && <Settings me={me} ledger={ledger} version={version} onChanged={changed} onGoInbox={() => setTab("inbox")} />}
         </main>
 
         {/* 거래 추가 빠른 버튼 */}
@@ -218,40 +223,6 @@ function Unauthenticated() {
         </p>
         <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">DEV_AUTH_USER_ID=&lt;users.id&gt;</pre>
         <p className="mt-2 text-xs text-slate-400">이 값은 localhost로 접속할 때만 인정됩니다.</p>
-      </Card>
-    </div>
-  );
-}
-
-function Settings({ me }: { me: MeResponse }) {
-  const health = useApi<HealthResponse>("/health");
-  return (
-    <div className="mx-auto flex max-w-xl flex-col gap-3 text-sm">
-      <Card title="사용자">
-        <div className="font-medium">{me.user.displayName}</div>
-        {me.devAuth && <p className="mt-1 text-xs text-amber-700">로그인 없이 로컬 개발용 사용자로 접속 중입니다.</p>}
-      </Card>
-      <Card title="참여 장부">
-        {me.ledgers.map((l) => (
-          <div key={l.id} className="flex items-center justify-between py-1">
-            <span>{l.name}</span>
-            <span className="flex gap-1">
-              <Pill>{l.kind === "SHARED" ? "공동" : "개인"}</Pill>
-              <Pill>{l.role === "ADMIN" ? "관리자" : "구성원"}</Pill>
-            </span>
-          </div>
-        ))}
-      </Card>
-      <Card title="서버 상태">
-        {health.data ? (
-          <span>
-            DB {health.data.db === "ok" ? "연결됨" : "오류"} · 테이블 {health.data.tables}개
-          </span>
-        ) : health.error ? (
-          <span className="text-rose-600">API 연결 실패</span>
-        ) : (
-          <span className="text-slate-400">확인 중…</span>
-        )}
       </Card>
     </div>
   );

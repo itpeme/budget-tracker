@@ -62,6 +62,9 @@ const RULES: [RegExp, string, ContentfulStatusCode][] = [
   [/ux_posted_reversal|journal_entries\.ledger_id, journal_entries\.reversed_entry_id/, "이미 취소된 전표입니다.", 409],
   [/posted or closed entry immutable|journal_entries immutable/, "확정되었거나 마감된 전표는 바꿀 수 없습니다.", 409],
   [/FOREIGN KEY constraint failed/, "존재하지 않는 계정이나 구성원이 들어 있습니다.", 422],
+  [/overlapping closed period/, "이미 마감된 기간과 겹칩니다.", 409],
+  [/unposted entries in period/, "기간 안에 확정되지 않은 전표가 있어 마감할 수 없습니다. 검토함에서 먼저 정리하세요.", 422],
+  [/period not ended/, "아직 끝나지 않은 기간은 마감할 수 없습니다.", 422],
 ];
 
 function rejection(e: unknown): { body: ApiError; status: ContentfulStatusCode } | null {
@@ -74,7 +77,7 @@ function rejection(e: unknown): { body: ApiError; status: ContentfulStatusCode }
 }
 
 /** 쓰기 실행: 거절 사유를 422/409로 바꾸고, 그 밖의 오류는 위로 던진다(500). */
-async function run(stmts: D1PreparedStatement[], db: DB) {
+export async function run(stmts: D1PreparedStatement[], db: DB) {
   try {
     await db.batch(stmts);
     return null;
@@ -85,11 +88,16 @@ async function run(stmts: D1PreparedStatement[], db: DB) {
   }
 }
 
-function audit(db: DB, ledgerId: string, actor: string, action: string, entityId: string, after: unknown, reason: string | null = null, before?: unknown) {
+export function auditRow(db: DB, ledgerId: string, actor: string, action: string, entityType: string, entityId: string,
+  after: unknown, reason: string | null = null, before?: unknown) {
   return db.prepare(
     `INSERT INTO audit_logs (id, ledger_id, actor_user_id, action, entity_type, entity_id, before_json, after_json, reason)
-     VALUES (?, ?, ?, ?, 'journal_entry', ?, ?, ?, ?)`,
-  ).bind(crypto.randomUUID(), ledgerId, actor, action, entityId, before === undefined ? null : JSON.stringify(before), JSON.stringify(after), reason);
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(crypto.randomUUID(), ledgerId, actor, action, entityType, entityId, before === undefined ? null : JSON.stringify(before), JSON.stringify(after), reason);
+}
+
+function audit(db: DB, ledgerId: string, actor: string, action: string, entityId: string, after: unknown, reason: string | null = null, before?: unknown) {
+  return auditRow(db, ledgerId, actor, action, "journal_entry", entityId, after, reason, before);
 }
 
 const postStmt = (db: DB, ledgerId: string, entryId: string, userId: string) =>
@@ -215,7 +223,7 @@ async function snapshot(db: DB, ledgerId: string, entryId: string) {
   };
 }
 
-async function body(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
+export async function body(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
   try {
     return await c.req.json();
   } catch {

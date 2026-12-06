@@ -101,6 +101,7 @@ function Actions({ entry, ledgerId, isAdmin, onDone, onOpenEntry, onEdit }: {
           }}
         >
           <p className="text-xs text-slate-500">원거래는 그대로 두고, 정반대 분개를 새로 만들어 확정합니다. 잘못된 거래라면 취소 후 다시 입력하세요.</p>
+          {entry.closed && <p className="text-xs text-amber-700">마감된 기간의 전표입니다. 취소 날짜는 마감 이후(열린 기간)로 고르세요.</p>}
           <label className="flex items-center justify-between gap-2">
             <span className="text-xs text-slate-500">취소 날짜</span>
             <input type="date" value={revDate} min={entry.date} onChange={(e) => e.target.value && setRevDate(e.target.value)}
@@ -156,6 +157,7 @@ function Detail({ entry }: { entry: EntryDetail }) {
       <div>
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusPill status={entry.status} />
+          {entry.closed && <Pill tone="bg-slate-800 text-white">마감</Pill>}
           <Pill>{KIND_LABEL[entry.kind] ?? entry.kind}</Pill>
           <Pill>{ORIGIN_LABEL[entry.origin] ?? entry.origin}</Pill>
         </div>

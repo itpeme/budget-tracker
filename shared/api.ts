@@ -118,6 +118,8 @@ export interface EntryDetail extends EntrySummary {
   reversedBy: { id: string; status: EntryStatus } | null;
   allocations: { lineNo: number; attribution: Attribution; memberId: string | null; amount: number }[];
   sources: SourceInfo[];
+  /** 마감된 기간의 전표 */
+  closed: boolean;
 }
 
 export interface InboxResponse {
@@ -141,6 +143,8 @@ export interface AccountOption {
   postable: boolean;
   /** 사용 중(해지·휴면 아님) */
   active: boolean;
+  /** 비용 계정 중 비소비지출(조세·이자·사회보험·가구간 이전 등)로 분류한 계정 */
+  nonConsumption: boolean;
   openedOn: string | null;
   closedOn: string | null;
 }
@@ -155,6 +159,8 @@ export interface MemberOption {
 export interface AccountsResponse {
   accounts: AccountOption[];
   members: MemberOption[];
+  /** 마감된 기간(이 날짜의 거래는 만들거나 바꿀 수 없다) */
+  closings: { start: string; end: string }[];
 }
 
 export type Attribution = "SHARED" | "PERSONAL" | "UNKNOWN";
@@ -200,4 +206,105 @@ export interface ReverseEntryRequest {
 export interface WriteResult {
   id: string;
   status: EntryStatus;
+}
+
+// ---------------------------------------------------------------- 보고서
+
+export interface ReportAccount {
+  id: string;
+  name: string;
+  parentId: string | null;
+  type: "INCOME" | "EXPENSE";
+  /** 비소비지출(비용 계정만) */
+  nonConsumption: boolean;
+}
+
+export interface BalanceSheetRow {
+  accountId: string;
+  name: string;
+  type: "ASSET" | "LIABILITY";
+  subtype: string;
+  /** 자연 부호: 자산은 보유액, 부채는 갚을 금액 */
+  balance: number;
+  closed: boolean;
+}
+
+export interface ReportResponse {
+  from: string;
+  to: string;
+  /** from..to 의 'YYYY-MM' 목록 */
+  months: string[];
+  /** 수입·비용 계정(상위 계정 포함) */
+  accounts: ReportAccount[];
+  /** 확정 전표의 월별·계정별 금액(수입은 수입 증가, 비용은 비용 증가가 양수). 0은 빠진다 */
+  flows: { month: string; accountId: string; amount: number }[];
+  /** 지출 귀속(확정 전표) */
+  attribution: { month: string; attribution: Attribution; memberId: string | null; amount: number }[];
+  members: MemberOption[];
+  /** 월말 장부 잔액(자산 합계, 부채 합계) */
+  netAssets: { month: string; assets: number; liabilities: number }[];
+  /** 기준일 현재 잔액이 있는 자산·부채 계정 */
+  balanceSheet: BalanceSheetRow[];
+  /** 재무상태 기준일(to 월말, 오늘을 넘지 않음) */
+  asOf: string;
+  /** 평가액이 확인되지 않은 보험(장부 금액으로만 들어감) */
+  unvaluedInsurance: number;
+  /** 기간 안의 미확정 전표·확인할 원본(집계에서 빠짐) */
+  pending: { drafts: number; reviewSources: number };
+  /** 비소비지출 계정이 하나라도 지정되어 있는지 */
+  classified: boolean;
+}
+
+// ---------------------------------------------------------------- 월 마감
+
+export interface ClosingCheck {
+  from: string;
+  to: string;
+  start: string;
+  end: string;
+  /** 기간이 끝났는지(마감은 지난 기간만) */
+  ended: boolean;
+  /** 이미 마감된 기간과 겹치는 부분 */
+  overlaps: { start: string; end: string }[];
+  /** 기간 안의 미확정 전표(있으면 마감할 수 없다) */
+  drafts: { month: string; count: number }[];
+  draftTotal: number;
+  /** 기간 안의 확인할 원본(마감은 되지만 안내한다) */
+  reviewSources: number;
+  /** 확정 전표 수와 수입·지출 합계 */
+  entries: number;
+  income: number;
+  expense: number;
+  ok: boolean;
+}
+
+export interface PeriodClosing {
+  id: string;
+  start: string;
+  end: string;
+  closedAt: string;
+  closedBy: string;
+  summary: ClosingCheck | null;
+}
+
+export interface ClosingsResponse {
+  closings: PeriodClosing[];
+  /** 첫 전표의 달 */
+  firstMonth: string | null;
+  /** 다음에 마감할 첫 달(마지막 마감 다음 달, 없으면 첫 전표의 달) */
+  nextFrom: string | null;
+  /** 마감할 수 있는 마지막 달(지난달) */
+  lastClosable: string;
+}
+
+export interface CloseRequest {
+  from: string;
+  to: string;
+  /** 되돌릴 수 없으므로 마지막 달('YYYY-MM')을 한 번 더 받는다 */
+  confirm: string;
+}
+
+export interface ExpenseClassRequest {
+  /** 비소비지출로 둘 비용 계정 ID 전체(나머지는 소비지출) */
+  nonConsumption: string[];
 }

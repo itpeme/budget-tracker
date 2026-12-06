@@ -108,6 +108,7 @@ function Form({ ledgerId, data, entry, onSaved }: { ledgerId: string; data: Acco
 
   const built = buildLines(s, byId);
   const future = s.date > todayKst();
+  const closed = data.closings.find((p) => s.date >= p.start && s.date <= p.end);
   const showReason = !!entry && (entry.kind !== "NORMAL" || !!entry.correctionReason);
   const reasonMissing = !!entry && NEEDS_REASON.includes(entry.kind) && !s.correctionReason.trim();
 
@@ -118,6 +119,7 @@ function Form({ ledgerId, data, entry, onSaved }: { ledgerId: string; data: Acco
   };
 
   const submit = async (post: boolean) => {
+    if (closed) return setMessage("마감된 기간의 날짜입니다. 열린 기간의 날짜로 입력하세요.");
     if ("error" in built) return setMessage(built.error);
     if (!s.title.trim()) return setMessage("내용을 입력하세요.");
     if (reasonMissing) return setMessage("조정 사유를 입력하세요.");
@@ -211,12 +213,13 @@ function Form({ ledgerId, data, entry, onSaved }: { ledgerId: string; data: Acco
 
       {message && <div role="alert" className="rounded-xl bg-rose-50 p-3 text-rose-700">{message}</div>}
       {future && <p className="text-xs text-amber-700">오늘 이후 날짜는 확정할 수 없어 초안으로만 저장됩니다.</p>}
+      {closed && <p className="text-xs text-rose-700">{closed.start} ~ {closed.end}은(는) 마감된 기간이라 이 날짜로는 저장할 수 없습니다.</p>}
 
       <div className="flex gap-2">
-        <button type="button" disabled={busy} onClick={() => void submit(false)} className="flex-1 rounded-xl py-3 text-teal-700 ring-1 ring-slate-200 hover:bg-slate-50 disabled:text-slate-400">
+        <button type="button" disabled={busy || !!closed} onClick={() => void submit(false)} className="flex-1 rounded-xl py-3 text-teal-700 ring-1 ring-slate-200 hover:bg-slate-50 disabled:text-slate-400">
           {entry ? "초안으로 저장" : "초안 저장"}
         </button>
-        <button type="submit" disabled={busy || future} className="flex-[2] rounded-xl bg-teal-700 py-3 font-semibold text-white hover:bg-teal-800 disabled:bg-slate-300">
+        <button type="submit" disabled={busy || future || !!closed} className="flex-[2] rounded-xl bg-teal-700 py-3 font-semibold text-white hover:bg-teal-800 disabled:bg-slate-300">
           {busy ? "저장 중…" : entry ? "저장하고 확정" : "확정"}
         </button>
       </div>
