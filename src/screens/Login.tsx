@@ -61,10 +61,10 @@ export function Login({ invite }: { invite: string | null }) {
             {!any && (
               <div className="text-sm text-slate-600">
                 <p>설정된 로그인 수단이 없습니다. 서버에 카카오 또는 Google 로그인 비밀 값을 넣어야 합니다.</p>
-                <p className="mt-2 text-xs text-slate-400">
+                {["localhost", "127.0.0.1"].includes(location.hostname) && <p className="mt-2 text-xs text-slate-400">
                   로컬 개발: <code className="rounded bg-slate-100 px-1">.dev.vars</code>에 <code className="rounded bg-slate-100 px-1">DEV_AUTH_USER_ID=&lt;users.id&gt;</code>를
                   넣으면 localhost에서 로그인 없이 쓸 수 있습니다.
-                </p>
+                </p>}
               </div>
             )}
             {any && <p className="mt-1 text-xs text-slate-400">
