@@ -14,8 +14,10 @@
     {
       "binding": "DB",
       "database_name": "budget-tracker",
-      // 로컬 개발용 자리표시자. 실제 D1을 만들면(wrangler d1 create budget-tracker) 받은 ID로 바꾼다.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // 원격 D1(APAC, 2026-12-06 생성). 로컬 개발(--local)은 .wrangler/ 안의 로컬 DB를 쓴다.
+      "database_id": "1c9f4902-da04-4910-b38d-55eddf9824c7",
+      // 로컬 DB 파일은 이 ID로 찾는다(원격 ID를 넣기 전부터 쓰던 로컬 데이터를 그대로 쓰기 위해)
+      "preview_database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
   ]
