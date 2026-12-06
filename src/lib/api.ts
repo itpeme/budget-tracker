@@ -18,8 +18,8 @@ async function failure(res: Response): Promise<ApiFailure> {
   return new ApiFailure(res.status, (body.error as ApiError["error"]) ?? "internal", body.message);
 }
 
-/** 쓰기 요청(POST/DELETE). 실패하면 ApiFailure(detail에 사유) */
-export async function apiSend<T>(method: "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+/** 쓰기 요청(POST/PUT/DELETE). 실패하면 ApiFailure(detail에 사유) */
+export async function apiSend<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {

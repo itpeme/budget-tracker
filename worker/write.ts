@@ -1,9 +1,9 @@
-// 장부 쓰기 API: 거래 입력, 초안 확정·삭제, 확정 전표 취소(역분개).
+// 장부 쓰기 API: 거래 입력, 초안 수정·확정·삭제, 확정 전표 취소(역분개).
 // 회계 규칙의 최종 판정은 DB 트리거가 한다. 여기서는 입력 형식을 먼저 걸러 알기 쉬운 메시지를 주고,
 // 트리거가 거절하면 그 사유를 한국어로 바꿔 422로 돌려준다. 여러 문장은 D1 batch()로 한 번에(원자적으로) 실행한다.
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type { ApiError, Attribution, CreateEntryRequest, ReverseEntryRequest, WriteResult } from "../shared/api";
+import type { ApiError, Attribution, CreateEntryRequest, ReverseEntryRequest, UpdateEntryRequest, WriteResult } from "../shared/api";
 import type { AppEnv } from "./auth";
 
 type DB = D1Database;
@@ -85,11 +85,11 @@ async function run(stmts: D1PreparedStatement[], db: DB) {
   }
 }
 
-function audit(db: DB, ledgerId: string, actor: string, action: string, entityId: string, after: unknown, reason: string | null = null) {
+function audit(db: DB, ledgerId: string, actor: string, action: string, entityId: string, after: unknown, reason: string | null = null, before?: unknown) {
   return db.prepare(
-    `INSERT INTO audit_logs (id, ledger_id, actor_user_id, action, entity_type, entity_id, after_json, reason)
-     VALUES (?, ?, ?, ?, 'journal_entry', ?, ?, ?)`,
-  ).bind(crypto.randomUUID(), ledgerId, actor, action, entityId, JSON.stringify(after), reason);
+    `INSERT INTO audit_logs (id, ledger_id, actor_user_id, action, entity_type, entity_id, before_json, after_json, reason)
+     VALUES (?, ?, ?, ?, 'journal_entry', ?, ?, ?, ?)`,
+  ).bind(crypto.randomUUID(), ledgerId, actor, action, entityId, before === undefined ? null : JSON.stringify(before), JSON.stringify(after), reason);
 }
 
 const postStmt = (db: DB, ledgerId: string, entryId: string, userId: string) =>
@@ -173,6 +173,48 @@ async function checkEntry(db: DB, ledgerId: string, raw: unknown): Promise<Check
   return { date: b.date, time, title, memo, lines, allocations, post: b.post === true };
 }
 
+/** 분개 행과 지출 귀속 INSERT (새 행 ID를 만든다) */
+function lineStmts(db: DB, ledgerId: string, entryId: string, e: CheckedEntry): D1PreparedStatement[] {
+  const lineIds = e.lines.map(() => crypto.randomUUID());
+  return [
+    ...e.lines.map((l, i) =>
+      db.prepare(
+        "INSERT INTO journal_lines (id, ledger_id, entry_id, account_id, line_no, debit_minor, credit_minor) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).bind(lineIds[i]!, ledgerId, entryId, l.accountId, i + 1, l.debit, l.credit),
+    ),
+    ...e.allocations.map((x) =>
+      db.prepare(
+        "INSERT INTO expense_allocations (id, ledger_id, journal_line_id, attribution_type, member_id, amount_minor) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(crypto.randomUUID(), ledgerId, lineIds[x.lineNo - 1]!, x.attribution, x.memberId, x.amount),
+    ),
+  ];
+}
+
+/** 전표의 분개 행·귀속 삭제(초안만: 확정·마감 전표면 트리거가 거절한다) */
+function clearLinesStmts(db: DB, ledgerId: string, entryId: string): D1PreparedStatement[] {
+  return [
+    db.prepare(`DELETE FROM expense_allocations WHERE ledger_id=? AND journal_line_id IN
+                (SELECT id FROM journal_lines WHERE ledger_id=? AND entry_id=?)`).bind(ledgerId, ledgerId, entryId),
+    db.prepare("DELETE FROM journal_lines WHERE ledger_id=? AND entry_id=?").bind(ledgerId, entryId),
+  ];
+}
+
+/** 감사 기록용: 전표의 현재 분개·귀속 */
+async function snapshot(db: DB, ledgerId: string, entryId: string) {
+  const [lines, allocs] = await db.batch([
+    db.prepare(`SELECT line_no, account_id, debit_minor, credit_minor FROM journal_lines WHERE ledger_id=? AND entry_id=? ORDER BY line_no`).bind(ledgerId, entryId),
+    db.prepare(`SELECT l.line_no, x.attribution_type, x.member_id, x.amount_minor FROM expense_allocations x
+                JOIN journal_lines l ON l.ledger_id=x.ledger_id AND l.id=x.journal_line_id
+                WHERE x.ledger_id=? AND l.entry_id=? ORDER BY l.line_no, x.rowid`).bind(ledgerId, entryId),
+  ]);
+  return {
+    lines: (lines!.results as { line_no: number; account_id: string; debit_minor: number; credit_minor: number }[])
+      .map((l) => ({ accountId: l.account_id, debit: l.debit_minor, credit: l.credit_minor })),
+    allocations: (allocs!.results as { line_no: number; attribution_type: Attribution; member_id: string | null; amount_minor: number }[])
+      .map((x) => ({ lineNo: x.line_no, attribution: x.attribution_type, memberId: x.member_id, amount: x.amount_minor })),
+  };
+}
+
 async function body(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
   try {
     return await c.req.json();
@@ -187,23 +229,13 @@ writeRoutes.post("/:ledgerId/entries", async (c) => {
   const db = c.env.DB, L = c.get("ledgerId"), user = c.get("userId");
   const e = await checkEntry(db, L, await body(c));
   const id = crypto.randomUUID();
-  const lineIds = e.lines.map(() => crypto.randomUUID());
 
   const stmts: D1PreparedStatement[] = [
     db.prepare(
       `INSERT INTO journal_entries (id, ledger_id, transaction_date, transaction_time, title, memo, entry_kind, origin, status, created_by)
        VALUES (?, ?, ?, ?, ?, ?, 'NORMAL', 'MANUAL', 'DRAFT', ?)`,
     ).bind(id, L, e.date, e.time, e.title, e.memo, user),
-    ...e.lines.map((l, i) =>
-      db.prepare(
-        "INSERT INTO journal_lines (id, ledger_id, entry_id, account_id, line_no, debit_minor, credit_minor) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      ).bind(lineIds[i]!, L, id, l.accountId, i + 1, l.debit, l.credit),
-    ),
-    ...e.allocations.map((x) =>
-      db.prepare(
-        "INSERT INTO expense_allocations (id, ledger_id, journal_line_id, attribution_type, member_id, amount_minor) VALUES (?, ?, ?, ?, ?, ?)",
-      ).bind(crypto.randomUUID(), L, lineIds[x.lineNo - 1]!, x.attribution, x.memberId, x.amount),
-    ),
+    ...lineStmts(db, L, id, e),
     audit(db, L, user, "ENTRY_CREATE", id, { date: e.date, title: e.title, lines: e.lines, allocations: e.allocations }),
   ];
   if (e.post) stmts.push(postStmt(db, L, id, user), audit(db, L, user, "ENTRY_POST", id, null));
@@ -215,9 +247,60 @@ writeRoutes.post("/:ledgerId/entries", async (c) => {
 
 async function loadEntry(db: DB, ledgerId: string, id: string) {
   return db.prepare(
-    `SELECT id, status, entry_kind, origin, created_by, transaction_date, title FROM journal_entries WHERE ledger_id=? AND id=?`,
-  ).bind(ledgerId, id).first<{ id: string; status: string; entry_kind: string; origin: string; created_by: string; transaction_date: string; title: string | null }>();
+    `SELECT id, status, entry_kind, origin, created_by, transaction_date, transaction_time, title, memo, correction_reason,
+            EXISTS(SELECT 1 FROM journal_source_links k WHERE k.ledger_id=e.ledger_id AND k.journal_entry_id=e.id) AS has_sources
+     FROM journal_entries e WHERE ledger_id=? AND id=?`,
+  ).bind(ledgerId, id).first<{
+    id: string; status: string; entry_kind: string; origin: string; created_by: string; transaction_date: string; transaction_time: string | null;
+    title: string | null; memo: string | null; correction_reason: string | null; has_sources: number;
+  }>();
 }
+
+/** 사유가 꼭 있어야 하는 전표 종류(스키마 CHECK와 같음) */
+const NEEDS_REASON = new Set(["REVERSAL", "ADJUSTMENT", "MIGRATION_ADJUSTMENT"]);
+
+/** 초안 수정: 날짜·내용·메모와 분개 행·귀속을 통째로 바꾼다. post=true면 같은 batch에서 확정까지 한다.
+ *  일반 전표는 만든 사람이나 관리자가, 시작 잔액·이전 조정 같은 특수 전표는 관리자만 고친다.
+ *  전표 종류·출처·원본 연결은 바꾸지 않는다(가져온 거래는 원본과 이어진 채로 남는다). */
+writeRoutes.put("/:ledgerId/entries/:entryId", async (c) => {
+  const db = c.env.DB, L = c.get("ledgerId"), user = c.get("userId"), id = c.req.param("entryId");
+  const raw = await body(c);
+  const cur = await loadEntry(db, L, id);
+  if (!cur) return c.json<ApiError>({ error: "not_found" }, 404);
+  if (cur.status === "POSTED") return c.json<ApiError>({ error: "conflict", message: "확정된 전표는 고칠 수 없습니다. 취소 전표를 만든 뒤 다시 입력하세요." }, 409);
+  if (cur.entry_kind === "REVERSAL") return c.json<ApiError>({ error: "conflict", message: "취소 전표는 원거래와 정확히 반대여야 해서 고칠 수 없습니다." }, 409);
+  const admin = c.get("role") === "ADMIN";
+  if (cur.entry_kind !== "NORMAL" && !admin)
+    return c.json<ApiError>({ error: "forbidden", message: "시작 잔액·조정 전표는 관리자만 고칠 수 있습니다." }, 403);
+  if (cur.created_by !== user && !admin)
+    return c.json<ApiError>({ error: "forbidden", message: "다른 사람이 만든 초안은 관리자만 고칠 수 있습니다." }, 403);
+
+  const e = await checkEntry(db, L, raw);
+  const cr = (raw as Partial<UpdateEntryRequest>).correctionReason;
+  let reason = cur.correction_reason;
+  if (cr !== undefined) {
+    reason = text(cr, "조정 사유", 1000);
+    if (reason === null && NEEDS_REASON.has(cur.entry_kind)) throw new Invalid("조정 사유를 입력하세요.");
+  }
+
+  const before = { date: cur.transaction_date, time: cur.transaction_time, title: cur.title, memo: cur.memo, correctionReason: cur.correction_reason, ...(await snapshot(db, L, id)) };
+  const after = { date: e.date, time: e.time, title: e.title, memo: e.memo, correctionReason: reason, lines: e.lines, allocations: e.allocations };
+  const stmts: D1PreparedStatement[] = [
+    // 다른 사람이 그 사이 확정했다면 아래 DELETE에서 트리거가 거절해 batch 전체가 취소된다(409).
+    db.prepare(
+      `UPDATE journal_entries SET transaction_date=?, transaction_time=?, title=?, memo=?, correction_reason=?
+       WHERE ledger_id=? AND id=? AND status<>'POSTED'`,
+    ).bind(e.date, e.time, e.title, e.memo, reason, L, id),
+    ...clearLinesStmts(db, L, id),
+    ...lineStmts(db, L, id, e),
+    audit(db, L, user, "ENTRY_UPDATE", id, after, null, before),
+  ];
+  if (e.post) stmts.push(postStmt(db, L, id, user), audit(db, L, user, "ENTRY_POST", id, null));
+
+  const r = await run(stmts, db);
+  if (r) return c.json(r.body, r.status);
+  return c.json<WriteResult>({ id, status: e.post ? "POSTED" : "DRAFT" });
+});
 
 /** 초안 확정 */
 writeRoutes.post("/:ledgerId/entries/:entryId/post", async (c) => {
@@ -230,21 +313,26 @@ writeRoutes.post("/:ledgerId/entries/:entryId/post", async (c) => {
   return c.json<WriteResult>({ id, status: "POSTED" });
 });
 
-/** 초안 삭제: 직접 입력한 초안만(이전·가져오기 초안은 원본 연결이 있어 검토 기능에서 다룬다) */
+/** 초안 삭제: 직접 입력한 초안, 그리고 원본 연결이 없는 시스템 초안(관리자).
+ *  가져오기·이전 초안은 원본 연결이 있어 검토 기능에서 다룬다. */
 writeRoutes.delete("/:ledgerId/entries/:entryId", async (c) => {
   const db = c.env.DB, L = c.get("ledgerId"), user = c.get("userId"), id = c.req.param("entryId");
   const e = await loadEntry(db, L, id);
   if (!e) return c.json<ApiError>({ error: "not_found" }, 404);
   if (e.status === "POSTED") return c.json<ApiError>({ error: "conflict", message: "확정된 전표는 삭제할 수 없습니다. 취소 전표를 만드세요." }, 409);
-  if (e.origin !== "MANUAL") return c.json<ApiError>({ error: "forbidden", message: "직접 입력한 초안만 삭제할 수 있습니다." }, 403);
-  if (e.created_by !== user && c.get("role") !== "ADMIN")
+  const admin = c.get("role") === "ADMIN";
+  const systemDraft = e.origin === "SYSTEM" && !e.has_sources;
+  if (e.origin !== "MANUAL" && !systemDraft)
+    return c.json<ApiError>({ error: "forbidden", message: "원본과 연결된 가져오기 초안은 삭제할 수 없습니다. 고쳐서 확정하세요." }, 403);
+  if (systemDraft && !admin) return c.json<ApiError>({ error: "forbidden", message: "시스템이 만든 초안은 관리자만 삭제할 수 있습니다." }, 403);
+  if (e.created_by !== user && !admin)
     return c.json<ApiError>({ error: "forbidden", message: "다른 사람이 만든 초안은 관리자만 삭제할 수 있습니다." }, 403);
+  const before = await snapshot(db, L, id);
   const r = await run([
-    db.prepare(`DELETE FROM expense_allocations WHERE ledger_id=? AND journal_line_id IN
-                (SELECT id FROM journal_lines WHERE ledger_id=? AND entry_id=?)`).bind(L, L, id),
-    db.prepare("DELETE FROM journal_lines WHERE ledger_id=? AND entry_id=?").bind(L, id),
+    ...clearLinesStmts(db, L, id),
     db.prepare("DELETE FROM journal_entries WHERE ledger_id=? AND id=? AND status<>'POSTED'").bind(L, id),
-    audit(db, L, user, "ENTRY_DELETE", id, { date: e.transaction_date, title: e.title }),
+    audit(db, L, user, "ENTRY_DELETE", id, { date: e.transaction_date, title: e.title }, null,
+      { kind: e.entry_kind, origin: e.origin, date: e.transaction_date, title: e.title, ...before }),
   ], db);
   if (r) return c.json(r.body, r.status);
   return c.body(null, 204);

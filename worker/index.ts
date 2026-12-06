@@ -29,7 +29,7 @@ app.use("*", async (c, next) => {
   if (c.req.method === "GET" || c.req.method === "HEAD") return next();
   const origin = c.req.header("Origin");
   if (origin && origin !== new URL(c.req.url).origin) return c.json<ApiError>({ error: "forbidden" }, 403);
-  if (c.req.method === "POST" && !(c.req.header("Content-Type") ?? "").startsWith("application/json"))
+  if ((c.req.method === "POST" || c.req.method === "PUT") && !(c.req.header("Content-Type") ?? "").startsWith("application/json"))
     return c.json<ApiError>({ error: "bad_request", message: "Content-Type: application/json" }, 400);
   return next();
 });

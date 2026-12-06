@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import type { HealthResponse, MeResponse } from "../shared/api";
+import type { EntryDetail, HealthResponse, MeResponse } from "../shared/api";
 import { Card, ErrorBox, Loading, Pill } from "./components/ui";
 import { useApi } from "./lib/api";
 import { thisMonth } from "./lib/format";
@@ -62,6 +62,8 @@ function Shell({ me }: { me: MeResponse }) {
   const closeEntry = useCallback(() => setEntryId(null), []);
   const [adding, setAdding] = useState(false);
   const closeForm = useCallback(() => setAdding(false), []);
+  // 고치는 중인 초안(닫거나 저장하면 상세 패널을 다시 연다)
+  const [editing, setEditing] = useState<EntryDetail | null>(null);
   // 쓰기 후 화면들이 다시 읽도록 올리는 번호
   const [version, setVersion] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
@@ -82,6 +84,7 @@ function Shell({ me }: { me: MeResponse }) {
     localStorage.setItem(LEDGER_KEY, id);
     setLedgerId(id);
     setEntryId(null);
+    setEditing(null);
   };
 
   return (
@@ -173,7 +176,17 @@ function Shell({ me }: { me: MeResponse }) {
 
       {entryId && (
         <EntrySheet key={entryId} ledgerId={ledgerId} entryId={entryId} isAdmin={ledger.role === "ADMIN"}
-          onClose={closeEntry} onChanged={changed} onOpenEntry={setEntryId} />
+          onClose={closeEntry} onChanged={changed} onOpenEntry={setEntryId}
+          onEdit={(e) => { setEntryId(null); setEditing(e); }} />
+      )}
+      {editing && (
+        <EntryForm key={editing.id} ledgerId={ledgerId} entry={editing}
+          onClose={() => { setEntryId(editing.id); setEditing(null); }}
+          onSaved={(r) => {
+            setEditing(null);
+            setEntryId(r.id);
+            changed(r.status === "POSTED" ? "고쳐서 확정했습니다." : "초안을 고쳤습니다.");
+          }} />
       )}
       {adding && (
         <EntryForm key={ledgerId} ledgerId={ledgerId} onClose={closeForm}

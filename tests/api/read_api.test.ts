@@ -153,7 +153,7 @@ describe("전표·검토함", () => {
     const r = await call<EntryDetail>(`/ledgers/${LA}/entries/e2`);
     expect(r.status).toBe(200);
     expect(r.body.lines.map((l) => [l.account, l.debit, l.credit])).toEqual([["식비 > 외식", 3_000, 0], ["신용카드", 0, 3_000]]);
-    expect(r.body.allocations).toEqual([{ lineNo: 1, attribution: "PERSONAL", amount: 3_000 }]);
+    expect(r.body.allocations).toEqual([{ lineNo: 1, attribution: "PERSONAL", memberId: ME, amount: 3_000 }]);
     expect((await call(`/ledgers/${LA}/entries/none`)).status).toBe(404);
   });
   it("검토함: 확정 안 된 전표와 연결 안 된 확인 필요 원본", async () => {

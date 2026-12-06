@@ -4,6 +4,7 @@ import type {
   AccountOption,
   AccountsResponse,
   ApiError,
+  Attribution,
   BalanceRow,
   EntryDetail,
   EntryLine,
@@ -143,7 +144,8 @@ ledgerRoutes.get("/:ledgerId/accounts", async (c) => {
       is_postable: number; status: string; opened_on: string | null; closed_on: string | null;
     }[]).map((a) => ({
       id: a.id, name: a.name, label: a.label, type: a.type, subtype: a.subtype, parentId: a.parent_id,
-      usable: a.is_postable === 1 && a.status === "ACTIVE", openedOn: a.opened_on, closedOn: a.closed_on,
+      usable: a.is_postable === 1 && a.status === "ACTIVE",
+      postable: a.is_postable === 1, active: a.status === "ACTIVE", openedOn: a.opened_on, closedOn: a.closed_on,
     })),
     members: (members!.results as { id: string; display_name: string; role: "ADMIN" | "MEMBER" }[])
       .map((m) => ({ id: m.id, name: m.display_name, role: m.role, isMe: m.id === me })),
@@ -247,9 +249,9 @@ ledgerRoutes.get("/:ledgerId/entries/:entryId", async (c) => {
     .bind(L, id).first<EntryRow & { memo: string | null; correction_reason: string | null; created_by: string; reversed_entry_id: string | null }>();
   if (!e) return c.json<ApiError>({ error: "not_found" }, 404);
   const [allocs, sources, reversal] = await db.batch([
-    db.prepare(`SELECT l.line_no, x.attribution_type, x.amount_minor FROM expense_allocations x
+    db.prepare(`SELECT l.line_no, x.attribution_type, x.member_id, x.amount_minor FROM expense_allocations x
                 JOIN journal_lines l ON l.ledger_id=x.ledger_id AND l.id=x.journal_line_id
-                WHERE x.ledger_id=? AND l.entry_id=? ORDER BY l.line_no`).bind(L, id),
+                WHERE x.ledger_id=? AND l.entry_id=? ORDER BY l.line_no, x.rowid`).bind(L, id),
     db.prepare(`SELECT ${SOURCE_COLS} FROM journal_source_links k JOIN source_transactions s ON s.ledger_id=k.ledger_id AND s.id=k.source_transaction_id
                 WHERE k.ledger_id=? AND k.journal_entry_id=?`).bind(L, id),
     db.prepare(`SELECT id, status FROM journal_entries WHERE ledger_id=? AND reversed_entry_id=?
@@ -263,8 +265,8 @@ ledgerRoutes.get("/:ledgerId/entries/:entryId", async (c) => {
     ...summary!, memo: e.memo, correctionReason: e.correction_reason,
     createdByMe: e.created_by === c.get("userId"), reversesEntryId: e.reversed_entry_id,
     reversedBy: rev ? { id: rev.id, status: rev.status } : null,
-    allocations: (allocs!.results as { line_no: number; attribution_type: string; amount_minor: number }[])
-      .map((a) => ({ lineNo: a.line_no, attribution: a.attribution_type, amount: a.amount_minor })),
+    allocations: (allocs!.results as { line_no: number; attribution_type: Attribution; member_id: string | null; amount_minor: number }[])
+      .map((a) => ({ lineNo: a.line_no, attribution: a.attribution_type, memberId: a.member_id, amount: a.amount_minor })),
     sources: srcRows.map((r) => toSource(r, evidence)),
   });
 });

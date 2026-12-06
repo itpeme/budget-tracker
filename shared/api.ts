@@ -116,7 +116,7 @@ export interface EntryDetail extends EntrySummary {
   reversesEntryId: string | null;
   /** 이 전표를 취소한 전표(초안 포함) */
   reversedBy: { id: string; status: EntryStatus } | null;
-  allocations: { lineNo: number; attribution: string; amount: number }[];
+  allocations: { lineNo: number; attribution: Attribution; memberId: string | null; amount: number }[];
   sources: SourceInfo[];
 }
 
@@ -137,6 +137,10 @@ export interface AccountOption {
   parentId: string | null;
   /** 상위(집계) 계정이 아니고 사용 중인 계정 */
   usable: boolean;
+  /** 분개에 쓸 수 있는 계정(상위·집계 계정이 아님) */
+  postable: boolean;
+  /** 사용 중(해지·휴면 아님) */
+  active: boolean;
   openedOn: string | null;
   closedOn: string | null;
 }
@@ -180,6 +184,12 @@ export interface CreateEntryRequest {
   allocations: NewAllocation[];
   /** true면 저장과 동시에 확정(실패하면 아무것도 저장하지 않음) */
   post: boolean;
+}
+
+/** 초안 수정: 분개 행·귀속을 통째로 바꾼다. 전표 종류·출처·원본 연결은 그대로 둔다. */
+export interface UpdateEntryRequest extends CreateEntryRequest {
+  /** 조정·이전 조정 전표의 사유. 생략하면 기존 값을 둔다. */
+  correctionReason?: string | null;
 }
 
 export interface ReverseEntryRequest {

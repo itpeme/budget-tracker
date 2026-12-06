@@ -13,13 +13,15 @@ interface Props {
   /** 확정·삭제·취소 후: 화면 갱신과 알림 */
   onChanged: (message: string) => void;
   onOpenEntry: (id: string) => void;
+  /** 초안 수정 화면 열기 */
+  onEdit: (entry: EntryDetail) => void;
 }
 
-/** 전표 상세 + 초안 확정·삭제, 확정 전표 취소 */
-export function EntrySheet({ ledgerId, entryId, isAdmin, onClose, onChanged, onOpenEntry }: Props) {
+/** 전표 상세 + 초안 수정·확정·삭제, 확정 전표 취소 */
+export function EntrySheet({ ledgerId, entryId, isAdmin, onClose, onChanged, onOpenEntry, onEdit }: Props) {
   const { data, error, loading, reload } = useApi<EntryDetail>(`/ledgers/${ledgerId}/entries/${entryId}`);
   const actions = data && !loading ? (
-    <Actions entry={data} ledgerId={ledgerId} isAdmin={isAdmin} onOpenEntry={onOpenEntry}
+    <Actions entry={data} ledgerId={ledgerId} isAdmin={isAdmin} onOpenEntry={onOpenEntry} onEdit={onEdit}
       onDone={(msg, closed) => { onChanged(msg); if (closed) onClose(); else reload(); }} />
   ) : null;
   return (
@@ -29,8 +31,9 @@ export function EntrySheet({ ledgerId, entryId, isAdmin, onClose, onChanged, onO
   );
 }
 
-function Actions({ entry, ledgerId, isAdmin, onDone, onOpenEntry }: {
+function Actions({ entry, ledgerId, isAdmin, onDone, onOpenEntry, onEdit }: {
   entry: EntryDetail; ledgerId: string; isAdmin: boolean; onDone: (msg: string, closed: boolean) => void; onOpenEntry: (id: string) => void;
+  onEdit: (entry: EntryDetail) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -53,7 +56,11 @@ function Actions({ entry, ledgerId, isAdmin, onDone, onOpenEntry }: {
 
   const draft = entry.status !== "POSTED";
   const canPost = draft && (entry.createdByMe || isAdmin);
-  const canDelete = draft && entry.origin === "MANUAL" && (entry.createdByMe || isAdmin);
+  // 서버 규칙과 같다: 일반 초안은 만든 사람·관리자, 특수 전표(시작 잔액·조정)는 관리자. 취소 전표는 고치지 않는다.
+  const canEdit = draft && entry.kind !== "REVERSAL" && (entry.kind === "NORMAL" ? entry.createdByMe || isAdmin : isAdmin);
+  // 직접 입력한 초안, 원본 연결이 없는 시스템 초안(관리자). 가져온 초안은 원본과 이어져 있어 고쳐서 확정한다.
+  const canDelete = draft && (entry.createdByMe || isAdmin)
+    && (entry.origin === "MANUAL" || (entry.origin === "SYSTEM" && entry.sources.length === 0 && isAdmin));
   const canReverse = !draft && isAdmin && entry.kind !== "REVERSAL" && !entry.reversedBy;
   const btn = "rounded-xl px-4 py-2.5 text-sm disabled:opacity-50";
 
@@ -72,7 +79,7 @@ function Actions({ entry, ledgerId, isAdmin, onDone, onOpenEntry }: {
     </>
   );
 
-  if (!canPost && !canDelete && !canReverse) {
+  if (!canPost && !canDelete && !canReverse && !canEdit) {
     const why = draft ? "다른 사람이 만든 초안은 관리자만 확정할 수 있습니다." : !isAdmin && entry.kind !== "REVERSAL" && !entry.reversedBy ? "확정 전표 취소는 관리자만 할 수 있습니다." : null;
     if (!why && !entry.reversedBy && !entry.reversesEntryId) return null;
     return <div className="flex flex-col items-start gap-1">{links}{why && <p className="text-xs text-slate-400">{why}</p>}</div>;
@@ -114,6 +121,11 @@ function Actions({ entry, ledgerId, isAdmin, onDone, onOpenEntry }: {
             <button disabled={busy} className={`${btn} flex-1 text-rose-600 ring-1 ring-slate-200 hover:bg-rose-50`}
               onClick={() => confirm("이 초안을 삭제할까요?") && void act(() => apiSend("DELETE", base), "초안을 삭제했습니다.", true)}>
               삭제
+            </button>
+          )}
+          {canEdit && (
+            <button disabled={busy} className={`${btn} flex-1 text-teal-700 ring-1 ring-slate-200 hover:bg-slate-50`} onClick={() => onEdit(entry)}>
+              수정
             </button>
           )}
           {canPost && (

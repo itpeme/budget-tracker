@@ -17,7 +17,7 @@ export function Inbox({ ledgerId, version, onOpenEntry }: { ledgerId: string; ve
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-3">
       <p className="text-xs text-slate-400">
-        초안을 누르면 확정할 수 있고, 직접 입력한 초안은 삭제할 수도 있습니다. 원본 연결·수정은 이후 단계(AI 보정 포함)에서 추가됩니다.
+        초안을 누르면 고치거나 확정할 수 있고, 직접 입력한 초안은 삭제할 수도 있습니다. 원본 연결·제외는 이후 단계(AI 보정 포함)에서 추가됩니다.
       </p>
 
       <Card title={`초안 전표 ${data.drafts.length}건`}>
