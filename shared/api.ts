@@ -23,12 +23,64 @@ export interface LedgerSummary {
   memberId: string;
 }
 
+export type AuthProvider = "google" | "kakao" | "apple";
+
 export interface MeResponse {
-  user: { id: string; displayName: string };
+  user: { id: string; displayName: string; email: string | null };
   /** 로그인 없이 로컬 개발용 사용자로 접속했는지 */
   devAuth: boolean;
   ledgers: LedgerSummary[];
+  /** 초대를 받아 관리자 승인을 기다리는 장부 */
+  pending: { ledgerId: string; name: string }[];
+  /** 연결된 로그인 수단 */
+  identities: { provider: AuthProvider; linkedAt: string }[];
 }
+
+/** 이 서버에 설정된(쓸 수 있는) 로그인 수단 */
+export type AuthProvidersResponse = Record<AuthProvider, boolean>;
+
+/** 로그인 전에 보여 주는 초대 링크 정보 */
+export interface InvitePreview {
+  ledgerName: string;
+  invitedBy: string;
+  expiresAt: string;
+  status: "valid" | "expired" | "used" | "revoked";
+}
+
+export interface MemberRow {
+  id: string;
+  name: string;
+  /** 관리자에게만 보인다 */
+  email: string | null;
+  role: "ADMIN" | "MEMBER";
+  status: "PENDING" | "ACTIVE" | "REJECTED" | "REMOVED";
+  providers: string[];
+  isMe: boolean;
+}
+
+export interface InvitationRow {
+  id: string;
+  invitedEmail: string | null;
+  createdAt: string;
+  expiresAt: string;
+  consumedBy: string | null;
+  status: InvitePreview["status"];
+}
+
+export interface MembersResponse {
+  members: MemberRow[];
+  /** 관리자에게만 채워진다 */
+  invitations: InvitationRow[];
+}
+
+export interface InviteCreated {
+  id: string;
+  /** 초대 링크(토큰 원문은 이때 한 번만 보인다) */
+  url: string;
+  expiresAt: string;
+}
+
+export type MemberAction = "approve" | "reject" | "remove" | "make_admin" | "make_member";
 
 export type EntryStatus = "DRAFT" | "PENDING" | "POSTED";
 export type AccountType = "ASSET" | "LIABILITY" | "EQUITY" | "INCOME" | "EXPENSE";

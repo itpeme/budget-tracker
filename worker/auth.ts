@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from "hono";
 import type { ApiError } from "../shared/api";
+import { sessionUser } from "./session";
 
 export type AppEnv = {
   Bindings: Env;
@@ -19,12 +20,24 @@ function devUserId(c: Context<AppEnv>): string | null {
   return LOCAL_HOSTS.has(new URL(c.req.url).hostname) ? id : null;
 }
 
-export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
+/** 지금 요청의 사용자: 로그인 세션 쿠키가 먼저, 없으면 로컬 개발용 사용자(localhost에서만). 없으면 null */
+export async function currentUser(c: Context<AppEnv>): Promise<string | null> {
+  const s = await sessionUser(c);
+  if (s) {
+    c.set("userId", s.userId);
+    c.set("devAuth", false);
+    return s.userId;
+  }
   const id = devUserId(c);
   const active = id && (await c.env.DB.prepare("SELECT 1 FROM users WHERE id=? AND status='ACTIVE'").bind(id).first());
-  if (!id || !active) return c.json<ApiError>({ error: "unauthenticated" }, 401);
+  if (!id || !active) return null;
   c.set("userId", id);
   c.set("devAuth", true);
+  return id;
+}
+
+export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (!(await currentUser(c))) return c.json<ApiError>({ error: "unauthenticated" }, 401);
   await next();
 };
 

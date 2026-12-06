@@ -27,7 +27,7 @@ function isDate(v: unknown): v is string {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
 }
 
-function text(v: unknown, field: string, max: number, required = false): string | null {
+export function text(v: unknown, field: string, max: number, required = false): string | null {
   if (v === undefined || v === null || (typeof v === "string" && v.trim() === "")) {
     if (required) throw new Invalid(`${field}을(를) 입력하세요.`);
     return null;
@@ -65,6 +65,12 @@ const RULES: [RegExp, string, ContentfulStatusCode][] = [
   [/overlapping closed period/, "이미 마감된 기간과 겹칩니다.", 409],
   [/unposted entries in period/, "기간 안에 확정되지 않은 전표가 있어 마감할 수 없습니다. 검토함에서 먼저 정리하세요.", 422],
   [/period not ended/, "아직 끝나지 않은 기간은 마감할 수 없습니다.", 422],
+  [/last active administrator|cannot disable last admin/, "마지막 관리자는 내보내거나 일반 구성원으로 바꿀 수 없습니다. 다른 관리자를 먼저 지정하세요.", 409],
+  [/invitation already consumed or revoked/, "이미 사용했거나 폐기한 초대입니다.", 409],
+  [/invalid invite consumption/, "초대가 만료되었거나 이미 이 장부의 구성원입니다.", 409],
+  [/not shareable ledger/, "개인 장부나 보관된 장부에는 초대할 수 없습니다.", 422],
+  [/active admin required|admin approval required/, "관리자만 할 수 있는 작업입니다.", 422],
+  [/disabled member/, "사용이 중지된 사용자입니다.", 422],
 ];
 
 function rejection(e: unknown): { body: ApiError; status: ContentfulStatusCode } | null {

@@ -16,6 +16,7 @@ import type {
   TransactionsResponse,
 } from "../shared/api";
 import { type AppEnv, requireLedgerMember } from "./auth";
+import { memberRoutes } from "./members";
 import { NON_CONSUMPTION, reportRoutes } from "./reports";
 import { writeRoutes } from "./write";
 
@@ -129,6 +130,7 @@ export const ledgerRoutes = new Hono<AppEnv>();
 ledgerRoutes.use("/:ledgerId/*", requireLedgerMember);
 ledgerRoutes.route("/", writeRoutes);
 ledgerRoutes.route("/", reportRoutes);
+ledgerRoutes.route("/", memberRoutes);
 
 /** 입력 화면용 계정·구성원 목록 */
 ledgerRoutes.get("/:ledgerId/accounts", async (c) => {

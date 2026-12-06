@@ -1,12 +1,14 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { EntryDetail, MeResponse } from "../shared/api";
-import { Card, ErrorBox, Loading, Pill } from "./components/ui";
+import { ErrorBox, Loading, Pill } from "./components/ui";
 import { useApi } from "./lib/api";
+import { type Notice, readAuthParams } from "./lib/authModel";
 import { thisMonth } from "./lib/format";
 import { EntryForm } from "./screens/EntryForm";
 import { EntrySheet } from "./screens/EntrySheet";
 import { Home } from "./screens/Home";
 import { Inbox } from "./screens/Inbox";
+import { AcceptInvite, Login, NoLedger } from "./screens/Login";
 import { Reports } from "./screens/Reports";
 import { Settings } from "./screens/Settings";
 import { Transactions } from "./screens/Transactions";
@@ -22,6 +24,11 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 ];
 
 const LEDGER_KEY = "ledgerId";
+
+/** 읽은 뒤 쿼리는 지우고 #탭은 남긴다(새로고침해도 같은 안내가 다시 뜨지 않게, 초대 토큰이 기록에 남지 않게) */
+function stripAuthParams() {
+  if (location.search) history.replaceState(null, "", location.pathname + location.hash);
+}
 
 /** 주소 끝 #탭 으로 현재 탭을 기억한다(새로고침·뒤로가기 유지) */
 function useHashTab(): [Tab, (t: Tab) => void] {
@@ -40,20 +47,51 @@ function useHashTab(): [Tab, (t: Tab) => void] {
 
 export default function App() {
   const me = useApi<MeResponse>("/me");
+  // 로그인 결과·초대 토큰은 처음 한 번 읽고 주소에서 지운다
+  const [auth] = useState(() => readAuthParams(location.search));
+  const [invite, setInvite] = useState(auth.invite);
+  const [notice, setNotice] = useState<Notice | null>(auth.notice);
+  const closeNotice = useCallback(() => setNotice(null), []);
+  useEffect(stripAuthParams, []);
 
-  if (me.error?.status === 401) return <Unauthenticated />;
-  if (me.error)
-    return (
+  let body: ReactNode;
+  if (me.error?.status === 401) body = <Login invite={invite} />;
+  else if (me.error)
+    body = (
       <div className="p-6">
         <ErrorBox error={me.error} onRetry={me.reload} />
       </div>
     );
-  if (!me.data) return <Loading />;
-  if (me.data.ledgers.length === 0) return <Centered>참여 중인 장부가 없습니다.</Centered>;
-  return <Shell me={me.data} />;
+  else if (!me.data) body = <Loading />;
+  else if (invite)
+    body = <AcceptInvite me={me.data} invite={invite} onDone={(msg) => { setInvite(null); if (msg) setNotice({ tone: "ok", text: msg }); me.reload(); }} />;
+  else if (me.data.ledgers.length === 0) body = <NoLedger me={me.data} onReload={me.reload} />;
+  else body = <Shell me={me.data} onMeChanged={me.reload} />;
+  return (
+    <>
+      {body}
+      {notice && <NoticeBar notice={notice} onClose={closeNotice} />}
+    </>
+  );
 }
 
-function Shell({ me }: { me: MeResponse }) {
+function NoticeBar({ notice, onClose }: { notice: Notice; onClose: () => void }) {
+  useEffect(() => {
+    if (notice.tone !== "ok") return;
+    const t = setTimeout(onClose, 4000);
+    return () => clearTimeout(t);
+  }, [notice, onClose]);
+  return (
+    <div role={notice.tone === "error" ? "alert" : "status"}
+      className={`fixed inset-x-3 top-3 z-50 mx-auto flex max-w-md items-start gap-2 rounded-xl px-4 py-3 text-sm shadow-lg ${
+        notice.tone === "error" ? "bg-rose-50 text-rose-800 ring-1 ring-rose-200" : "bg-slate-900/90 text-white"}`}>
+      <span className="flex-1">{notice.text}</span>
+      <button aria-label="닫기" onClick={onClose} className="opacity-60 hover:opacity-100">✕</button>
+    </div>
+  );
+}
+
+function Shell({ me, onMeChanged }: { me: MeResponse; onMeChanged: () => void }) {
   const [tab, setTab] = useHashTab();
   const [ledgerId, setLedgerId] = useState(() => {
     const saved = localStorage.getItem(LEDGER_KEY);
@@ -152,7 +190,7 @@ function Shell({ me }: { me: MeResponse }) {
             <Reports key={ledgerId} ledgerId={ledgerId} version={version} isAdmin={ledger.role === "ADMIN"}
               onGoSettings={() => setTab("settings")} onGoInbox={() => setTab("inbox")} />
           )}
-          {tab === "settings" && <Settings me={me} ledger={ledger} version={version} onChanged={changed} onGoInbox={() => setTab("inbox")} />}
+          {tab === "settings" && <Settings me={me} ledger={ledger} version={version} onChanged={changed} onMeChanged={onMeChanged} onGoInbox={() => setTab("inbox")} />}
         </main>
 
         {/* 거래 추가 빠른 버튼 */}
@@ -205,25 +243,6 @@ function Shell({ me }: { me: MeResponse }) {
           {toast}
         </div>
       )}
-    </div>
-  );
-}
-
-function Centered({ children }: { children: ReactNode }) {
-  return <div className="mx-auto max-w-md p-8 text-center text-sm text-slate-500">{children}</div>;
-}
-
-function Unauthenticated() {
-  return (
-    <div className="mx-auto max-w-lg p-6">
-      <Card title="로그인이 필요합니다">
-        <p className="text-sm text-slate-600">
-          아직 Google/Apple 로그인이 없습니다. 로컬에서 쓰려면 프로젝트 폴더의 <code className="rounded bg-slate-100 px-1">.dev.vars</code>에 개발용
-          사용자 ID를 넣고 개발 서버를 다시 시작하세요.
-        </p>
-        <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">DEV_AUTH_USER_ID=&lt;users.id&gt;</pre>
-        <p className="mt-2 text-xs text-slate-400">이 값은 localhost로 접속할 때만 인정됩니다.</p>
-      </Card>
     </div>
   );
 }

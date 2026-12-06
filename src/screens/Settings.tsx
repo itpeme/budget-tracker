@@ -4,20 +4,19 @@ import { Card, ErrorBox, Loading, Pill } from "../components/ui";
 import { apiGet, apiSend, failureText, useApi } from "../lib/api";
 import { monthLabel, won } from "../lib/format";
 import { RECOMMENDED_NON_CONSUMPTION } from "../lib/reportModel";
+import { AccountCard, MembersCard } from "./Members";
 
-export function Settings({ me, ledger, version, onChanged, onGoInbox }: {
-  me: MeResponse; ledger: LedgerSummary; version: number; onChanged: (msg: string) => void; onGoInbox: () => void;
+export function Settings({ me, ledger, version, onChanged, onMeChanged, onGoInbox }: {
+  me: MeResponse; ledger: LedgerSummary; version: number; onChanged: (msg: string) => void; onMeChanged: () => void; onGoInbox: () => void;
 }) {
   const health = useApi<HealthResponse>("/health");
   const isAdmin = ledger.role === "ADMIN";
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-3 text-sm">
+      <AccountCard me={me} onChanged={(msg) => { onChanged(msg); onMeChanged(); }} />
+      <MembersCard key={`m:${ledger.id}`} ledger={ledger} version={version} onChanged={onChanged} />
       <ClosingCard key={`c:${ledger.id}`} ledger={ledger} isAdmin={isAdmin} version={version} onChanged={onChanged} onGoInbox={onGoInbox} />
       <ExpenseClassCard key={`e:${ledger.id}`} ledger={ledger} isAdmin={isAdmin} version={version} onChanged={onChanged} />
-      <Card title="사용자">
-        <div className="font-medium">{me.user.displayName}</div>
-        {me.devAuth && <p className="mt-1 text-xs text-amber-700">로그인 없이 로컬 개발용 사용자로 접속 중입니다.</p>}
-      </Card>
       <Card title="참여 장부">
         {me.ledgers.map((l) => (
           <div key={l.id} className="flex items-center justify-between py-1">
