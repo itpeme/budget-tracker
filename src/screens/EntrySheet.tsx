@@ -58,9 +58,8 @@ function Actions({ entry, ledgerId, isAdmin, onDone, onOpenEntry, onEdit }: {
   const canPost = draft && (entry.createdByMe || isAdmin);
   // 서버 규칙과 같다: 일반 초안은 만든 사람·관리자, 특수 전표(시작 잔액·조정)는 관리자. 취소 전표는 고치지 않는다.
   const canEdit = draft && entry.kind !== "REVERSAL" && (entry.kind === "NORMAL" ? entry.createdByMe || isAdmin : isAdmin);
-  // 직접 입력한 초안, 원본 연결이 없는 시스템 초안(관리자). 가져온 초안은 원본과 이어져 있어 고쳐서 확정한다.
-  const canDelete = draft && (entry.createdByMe || isAdmin)
-    && (entry.origin === "MANUAL" || (entry.origin === "SYSTEM" && entry.sources.length === 0 && isAdmin));
+  // 직접 입력한 초안은 만든 사람·관리자, 가져오기·시스템 초안은 관리자(연결된 원본은 '무시'로 남는다)
+  const canDelete = draft && (entry.origin === "MANUAL" ? entry.createdByMe || isAdmin : isAdmin);
   const canReverse = !draft && isAdmin && entry.kind !== "REVERSAL" && !entry.reversedBy;
   const btn = "rounded-xl px-4 py-2.5 text-sm disabled:opacity-50";
 
@@ -120,8 +119,9 @@ function Actions({ entry, ledgerId, isAdmin, onDone, onOpenEntry, onEdit }: {
         <div className="flex gap-2">
           {canDelete && (
             <button disabled={busy} className={`${btn} flex-1 text-rose-600 ring-1 ring-slate-200 hover:bg-rose-50`}
-              onClick={() => confirm("이 초안을 삭제할까요?") && void act(() => apiSend("DELETE", base), "초안을 삭제했습니다.", true)}>
-              삭제
+              onClick={() => confirm(entry.recurring ? `이 회차(${entry.recurring.date})를 건너뛸까요? 초안을 삭제하고, 같은 회차는 다시 만들지 않습니다.`
+                : entry.sources.length ? "이 초안을 삭제할까요? 연결된 원본은 지우지 않고 '무시'로 남깁니다." : "이 초안을 삭제할까요?") && void act(() => apiSend("DELETE", base), entry.recurring ? "이번 회차를 건너뛰었습니다." : "초안을 삭제했습니다.", true)}>
+              {entry.recurring ? "건너뛰기" : "삭제"}
             </button>
           )}
           {canEdit && (
@@ -160,6 +160,7 @@ function Detail({ entry }: { entry: EntryDetail }) {
           {entry.closed && <Pill tone="bg-slate-800 text-white">마감</Pill>}
           <Pill>{KIND_LABEL[entry.kind] ?? entry.kind}</Pill>
           <Pill>{ORIGIN_LABEL[entry.origin] ?? entry.origin}</Pill>
+          {entry.recurring && <Pill tone="bg-teal-50 text-teal-800">고정거래 · {entry.recurring.name}</Pill>}
         </div>
         <h3 className="mt-2 text-lg font-semibold">{entry.title || "(제목 없음)"}</h3>
         <div className="text-slate-500">

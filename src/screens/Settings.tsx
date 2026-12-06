@@ -4,10 +4,11 @@ import { Card, ErrorBox, Loading, Pill } from "../components/ui";
 import { apiGet, apiSend, failureText, useApi } from "../lib/api";
 import { monthLabel, won } from "../lib/format";
 import { RECOMMENDED_NON_CONSUMPTION } from "../lib/reportModel";
+import { BalancesCard } from "./Balances";
 import { AccountCard, MembersCard } from "./Members";
 
-export function Settings({ me, ledger, version, onChanged, onMeChanged, onGoInbox }: {
-  me: MeResponse; ledger: LedgerSummary; version: number; onChanged: (msg: string) => void; onMeChanged: () => void; onGoInbox: () => void;
+export function Settings({ me, ledger, version, onChanged, onMeChanged, onGoInbox, onGoRecurring }: {
+  me: MeResponse; ledger: LedgerSummary; version: number; onChanged: (msg: string) => void; onMeChanged: () => void; onGoInbox: () => void; onGoRecurring: () => void;
 }) {
   const health = useApi<HealthResponse>("/health");
   const isAdmin = ledger.role === "ADMIN";
@@ -15,6 +16,14 @@ export function Settings({ me, ledger, version, onChanged, onMeChanged, onGoInbo
     <div className="mx-auto flex max-w-xl flex-col gap-3 text-sm">
       <AccountCard me={me} onChanged={(msg) => { onChanged(msg); onMeChanged(); }} />
       <MembersCard key={`m:${ledger.id}`} ledger={ledger} version={version} onChanged={onChanged} />
+      <button onClick={onGoRecurring} className="flex items-center justify-between rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200 hover:bg-slate-50">
+        <span>
+          <span className="block text-sm font-medium text-slate-700">고정거래</span>
+          <span className="text-xs text-slate-500">용돈·보험·대출이자처럼 반복되는 거래를 등록하고 켜고 끕니다</span>
+        </span>
+        <span aria-hidden className="text-slate-400">›</span>
+      </button>
+      {isAdmin && <BalancesCard key={`b:${ledger.id}`} ledger={ledger} version={version} onChanged={onChanged} />}
       <ClosingCard key={`c:${ledger.id}`} ledger={ledger} isAdmin={isAdmin} version={version} onChanged={onChanged} onGoInbox={onGoInbox} />
       <ExpenseClassCard key={`e:${ledger.id}`} ledger={ledger} isAdmin={isAdmin} version={version} onChanged={onChanged} />
       <Card title="참여 장부">

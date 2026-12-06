@@ -50,3 +50,11 @@ describe("보고서 집계", () => {
     expect(attributionParts(r).map((p) => [p.label, p.amount])).toEqual([["공동", 60], ["내 개인", 10], ["배우자 개인", 40], ["미분류", 300]]);
   });
 });
+
+describe("parseWon", () => {
+  it("쉼표·원·공백을 허용하고 정수만 받는다", async () => {
+    const { parseWon } = await import("../../src/lib/format");
+    expect([parseWon("1,234,000"), parseWon("-5000"), parseWon(" 300원"), parseWon("0")]).toEqual([1_234_000, -5000, 300, 0]);
+    expect([parseWon(""), parseWon("1.5"), parseWon("abc"), parseWon("1e5")]).toEqual([null, null, null, null]);
+  });
+});

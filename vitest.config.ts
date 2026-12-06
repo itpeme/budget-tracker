@@ -8,7 +8,14 @@ export default defineConfig(async () => {
     plugins: [
       cloudflareTest({
         wrangler: { configPath: "./wrangler.jsonc" },
-        miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+        // .dev.vars(실제 로그인 키·개발용 사용자)가 테스트에 섞이지 않게 빈 값으로 덮는다
+        miniflare: {
+          bindings: {
+            TEST_MIGRATIONS: migrations,
+            ...Object.fromEntries(["DEV_AUTH_USER_ID", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "KAKAO_CLIENT_ID", "KAKAO_CLIENT_SECRET",
+              "APPLE_CLIENT_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY"].map((k) => [k, ""])),
+          },
+        },
       }),
     ],
     test: {

@@ -1,4 +1,5 @@
 // Worker(API)와 React가 함께 쓰는 응답 타입. 금액은 모두 원(KRW) 정수.
+import type { Schedule } from "./schedule";
 
 export interface HealthResponse {
   ok: boolean;
@@ -172,6 +173,8 @@ export interface EntryDetail extends EntrySummary {
   sources: SourceInfo[];
   /** 마감된 기간의 전표 */
   closed: boolean;
+  /** 고정거래가 만든 전표면 그 규칙과 회차 날짜 */
+  recurring: { ruleId: string; name: string; date: string } | null;
 }
 
 export interface InboxResponse {
@@ -359,4 +362,111 @@ export interface CloseRequest {
 export interface ExpenseClassRequest {
   /** 비소비지출로 둘 비용 계정 ID 전체(나머지는 소비지출) */
   nonConsumption: string[];
+}
+
+// ---------------------------------------------------------------- 잔액 맞추기
+export interface AccountBalance {
+  accountId: string;
+  name: string;
+  parentName: string | null;
+  type: "ASSET" | "LIABILITY";
+  subtype: string;
+  status: "ACTIVE" | "CLOSED" | "INACTIVE";
+  openedOn: string | null;
+  closedOn: string | null;
+  /** 잔액 기준일(해지된 계정은 해지일과 요청 날짜 중 이른 날) */
+  asOf: string;
+  /** 기준일까지 확정분 잔액. 자산·부채 모두 '가진 만큼·갚을 만큼'을 양수로 */
+  balance: number;
+  /** 기준일까지 이 계정에 걸린 미확정 전표 줄 수 */
+  drafts: number;
+  lastReconciled: { date: string; balance: number } | null;
+}
+
+export interface BalancesResponse {
+  date: string;
+  rows: AccountBalance[];
+  /** 차액의 상대 계정(자본: 마이그레이션 잔액조정) */
+  counterAccount: { id: string; name: string } | null;
+}
+
+export interface ReconcileRequest {
+  accountId: string;
+  date: string;
+  /** 실제 잔액(자산은 가진 금액, 부채는 남은 빚, 원) */
+  actualBalance: number;
+  reason: string;
+  evidence?: string | null;
+}
+
+export interface ReconcileResult {
+  reconciliationId: string;
+  /** 차액이 없으면 null */
+  entryId: string | null;
+  book: number;
+  difference: number;
+}
+
+// ---------------------------------------------------------------- 고정거래
+
+export type RuleStatus = "ACTIVE" | "PAUSED" | "ENDED" | "REVIEW";
+
+export interface RecurringRule {
+  id: string;
+  name: string;
+  /** REVIEW: 이전 장부에서 옮겨 와 확인을 기다림 */
+  status: RuleStatus;
+  /** 알 수 없는 형식이면 null(켤 수 없음) */
+  schedule: Schedule | null;
+  startDate: string;
+  endDate: string | null;
+  /** 다음에 초안을 만들 날짜 */
+  nextRunDate: string | null;
+  /** 이 날짜까지의 회차는 만들지 않는다(잔액 맞추기 기준일 등) */
+  activationCutoff: string | null;
+  amount: number;
+  memo: string | null;
+  lines: EntryLine[];
+  allocations: NewAllocation[];
+  source: "ONBLUR" | "MANUAL";
+  /** 켜거나 확정하지 못하게 하는 문제(해지된 계정 등) */
+  problems: string[];
+  /** 이전 도구가 남긴 참고 사항 */
+  notes: string[];
+  /** 이 규칙이 만들고 아직 확정하지 않은 초안 수 */
+  drafts: number;
+  /** 마지막으로 만든 회차 날짜 */
+  lastDate: string | null;
+}
+
+export interface RecurringResponse {
+  rules: RecurringRule[];
+  /** 옮겨 온 규칙을 켤 때 기본 기록 시작일(마지막 잔액 맞추기 다음 날, 없으면 오늘) */
+  defaultStart: string;
+  /** 다가오는 회차(오늘부터 31일 뒤까지, 켜진 규칙만) */
+  upcoming: { ruleId: string; name: string; date: string; amount: number }[];
+}
+
+/** 고정거래 등록·수정(관리자). 분개는 거래 입력과 같은 형식 */
+export interface RuleRequest {
+  name: string;
+  memo?: string | null;
+  lines: NewEntryLine[];
+  allocations: NewAllocation[];
+  schedule: Schedule;
+  startDate: string;
+  endDate?: string | null;
+  /** 새 규칙만: true면 바로 켠다(아니면 일시정지 상태로 만든다) */
+  activate?: boolean;
+}
+
+export interface RuleStatusRequest {
+  status: "ACTIVE" | "PAUSED" | "ENDED";
+  /** 켤 때: 이 날짜부터의 회차를 만든다 */
+  from?: string;
+}
+
+export interface RecurringRunResult {
+  /** 이번에 만든 초안 수 */
+  created: number;
 }

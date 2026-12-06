@@ -54,14 +54,14 @@ export const ATTRIBUTION_LABEL: Record<string, string> = { SHARED: "공동", PER
 export type EntryTone = "expense" | "income" | "transfer";
 
 /** 지출(비용 계정 차변) · 수입(수익 계정 대변) · 이체(그 밖) */
-export function entryTone(e: EntrySummary): EntryTone {
+export function entryTone(e: Pick<EntrySummary, "lines">): EntryTone {
   if (e.lines.some((l) => l.type === "EXPENSE" && l.debit > 0)) return "expense";
   if (e.lines.some((l) => l.type === "INCOME" && l.credit > 0)) return "income";
   return "transfer";
 }
 
 /** "식비 > 외식 ← 신한카드" (차변 ← 대변) */
-export function entryFlow(e: EntrySummary): string {
+export function entryFlow(e: Pick<EntrySummary, "lines">): string {
   const names = (side: "debit" | "credit") =>
     [...new Set(e.lines.filter((l) => l[side] > 0).map((l) => l.account))].join(", ") || "—";
   return `${names("debit")} ← ${names("credit")}`;
@@ -85,4 +85,12 @@ export const SUBTYPE_LABEL: Record<string, string> = {
 /** 한국 시간 기준 오늘 'YYYY-MM-DD' */
 export function todayKst(now = new Date()): string {
   return new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** "1,234,000" · "-5000" · "300원" → 정수. 비었거나 잘못되면 null */
+export function parseWon(s: string): number | null {
+  const t = s.replace(/[,\s원]/g, "");
+  if (!/^-?\d+$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isSafeInteger(n) ? n : null;
 }

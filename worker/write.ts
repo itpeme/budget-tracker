@@ -21,7 +21,7 @@ export function todayKst(now = new Date()): string {
   return new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
 }
 
-function isDate(v: unknown): v is string {
+export function isDate(v: unknown): v is string {
   if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   const d = new Date(`${v}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
@@ -71,6 +71,8 @@ const RULES: [RegExp, string, ContentfulStatusCode][] = [
   [/not shareable ledger/, "개인 장부나 보관된 장부에는 초대할 수 없습니다.", 422],
   [/active admin required|admin approval required/, "관리자만 할 수 있는 작업입니다.", 422],
   [/disabled member/, "사용이 중지된 사용자입니다.", 422],
+  [/inactive or past recurrence/, "고정거래가 꺼져 있거나 기록 시작일 이전 회차입니다.", 422],
+  [/recurring_occurrences\./, "이미 만든 고정거래 회차입니다.", 409],
 ];
 
 function rejection(e: unknown): { body: ApiError; status: ContentfulStatusCode } | null {
@@ -106,14 +108,36 @@ function audit(db: DB, ledgerId: string, actor: string, action: string, entityId
   return auditRow(db, ledgerId, actor, action, "journal_entry", entityId, after, reason, before);
 }
 
-const postStmt = (db: DB, ledgerId: string, entryId: string, userId: string) =>
+/** 확정과 함께: 연결된 원본 중 '확인 필요'였던 것을 '연결됨'으로 */
+const linkSourcesStmt = (db: DB, ledgerId: string, entryId: string) =>
+  db.prepare(`UPDATE source_transactions SET review_status='LINKED' WHERE ledger_id=? AND review_status IN ('NEW','REVIEW')
+              AND id IN (SELECT source_transaction_id FROM journal_source_links WHERE ledger_id=? AND journal_entry_id=?)`).bind(ledgerId, ledgerId, entryId);
+
+/** 고정거래 회차를 고칠 수 있는 조건(트리거 occurrence_update와 같음). 아니면 행을 건드리지 않는다. */
+const OCC_EDITABLE = `EXISTS(SELECT 1 FROM recurring_rules r WHERE r.ledger_id=recurring_occurrences.ledger_id AND r.id=recurring_occurrences.rule_id
+  AND r.status='ACTIVE' AND recurring_occurrences.expected_date>=r.start_date AND (r.end_date IS NULL OR recurring_occurrences.expected_date<=r.end_date)
+  AND (r.activation_cutoff IS NULL OR recurring_occurrences.expected_date>r.activation_cutoff))`;
+
+/** 확정과 함께: 고정거래가 만든 초안이면 그 회차를 '확정'으로 */
+export const confirmOccurrenceStmt = (db: DB, ledgerId: string, entryId: string) =>
+  db.prepare(`UPDATE recurring_occurrences SET state='CONFIRMED' WHERE ledger_id=? AND actual_entry_id=? AND state='MATCHED' AND ${OCC_EDITABLE}`)
+    .bind(ledgerId, entryId);
+
+/** 초안 삭제 전에: 고정거래 회차는 '건너뜀'으로 남기고 연결을 끊는다(규칙이 꺼져 있으면 회차 행을 지운다) */
+const releaseOccurrenceStmts = (db: DB, ledgerId: string, entryId: string) => [
+  db.prepare(`UPDATE recurring_occurrences SET state='SKIPPED', actual_entry_id=NULL WHERE ledger_id=? AND actual_entry_id=? AND ${OCC_EDITABLE}`)
+    .bind(ledgerId, entryId),
+  db.prepare("DELETE FROM recurring_occurrences WHERE ledger_id=? AND actual_entry_id=?").bind(ledgerId, entryId),
+];
+
+export const postStmt = (db: DB, ledgerId: string, entryId: string, userId: string) =>
   db.prepare(
     `UPDATE journal_entries SET status='POSTED', posted_by=?, posted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
      WHERE ledger_id=? AND id=? AND status<>'POSTED'`,
   ).bind(userId, ledgerId, entryId);
 
 // ---------------------------------------------------------------- 입력 검증
-interface CheckedEntry {
+export interface CheckedEntry {
   date: string;
   time: string | null;
   title: string;
@@ -123,7 +147,7 @@ interface CheckedEntry {
   post: boolean;
 }
 
-async function checkEntry(db: DB, ledgerId: string, raw: unknown): Promise<CheckedEntry> {
+export async function checkEntry(db: DB, ledgerId: string, raw: unknown): Promise<CheckedEntry> {
   if (!raw || typeof raw !== "object") throw new Invalid("요청 형식이 올바르지 않습니다.");
   const b = raw as Partial<CreateEntryRequest>;
   if (!isDate(b.date)) throw new Invalid("날짜 형식이 올바르지 않습니다(YYYY-MM-DD).");
@@ -188,7 +212,7 @@ async function checkEntry(db: DB, ledgerId: string, raw: unknown): Promise<Check
 }
 
 /** 분개 행과 지출 귀속 INSERT (새 행 ID를 만든다) */
-function lineStmts(db: DB, ledgerId: string, entryId: string, e: CheckedEntry): D1PreparedStatement[] {
+export function lineStmts(db: DB, ledgerId: string, entryId: string, e: CheckedEntry): D1PreparedStatement[] {
   const lineIds = e.lines.map(() => crypto.randomUUID());
   return [
     ...e.lines.map((l, i) =>
@@ -309,7 +333,7 @@ writeRoutes.put("/:ledgerId/entries/:entryId", async (c) => {
     ...lineStmts(db, L, id, e),
     audit(db, L, user, "ENTRY_UPDATE", id, after, null, before),
   ];
-  if (e.post) stmts.push(postStmt(db, L, id, user), audit(db, L, user, "ENTRY_POST", id, null));
+  if (e.post) stmts.push(postStmt(db, L, id, user), linkSourcesStmt(db, L, id), confirmOccurrenceStmt(db, L, id), audit(db, L, user, "ENTRY_POST", id, null));
 
   const r = await run(stmts, db);
   if (r) return c.json(r.body, r.status);
@@ -322,30 +346,37 @@ writeRoutes.post("/:ledgerId/entries/:entryId/post", async (c) => {
   const e = await loadEntry(db, L, id);
   if (!e) return c.json<ApiError>({ error: "not_found" }, 404);
   if (e.status === "POSTED") return c.json<ApiError>({ error: "conflict", message: "이미 확정된 전표입니다." }, 409);
-  const r = await run([postStmt(db, L, id, user), audit(db, L, user, "ENTRY_POST", id, null)], db);
+  const r = await run([postStmt(db, L, id, user), linkSourcesStmt(db, L, id), confirmOccurrenceStmt(db, L, id), audit(db, L, user, "ENTRY_POST", id, null)], db);
   if (r) return c.json(r.body, r.status);
   return c.json<WriteResult>({ id, status: "POSTED" });
 });
 
-/** 초안 삭제: 직접 입력한 초안, 그리고 원본 연결이 없는 시스템 초안(관리자).
- *  가져오기·이전 초안은 원본 연결이 있어 검토 기능에서 다룬다. */
+/** 초안 삭제: 직접 입력한 초안은 만든 사람·관리자, 가져오기·시스템(고정거래 등) 초안은 관리자.
+ *  연결된 원본은 '무시'로, 고정거래 회차는 '건너뜀'으로 남긴다. */
 writeRoutes.delete("/:ledgerId/entries/:entryId", async (c) => {
   const db = c.env.DB, L = c.get("ledgerId"), user = c.get("userId"), id = c.req.param("entryId");
   const e = await loadEntry(db, L, id);
   if (!e) return c.json<ApiError>({ error: "not_found" }, 404);
   if (e.status === "POSTED") return c.json<ApiError>({ error: "conflict", message: "확정된 전표는 삭제할 수 없습니다. 취소 전표를 만드세요." }, 409);
   const admin = c.get("role") === "ADMIN";
-  const systemDraft = e.origin === "SYSTEM" && !e.has_sources;
-  if (e.origin !== "MANUAL" && !systemDraft)
-    return c.json<ApiError>({ error: "forbidden", message: "원본과 연결된 가져오기 초안은 삭제할 수 없습니다. 고쳐서 확정하세요." }, 403);
-  if (systemDraft && !admin) return c.json<ApiError>({ error: "forbidden", message: "시스템이 만든 초안은 관리자만 삭제할 수 있습니다." }, 403);
+  // 원본과 연결된 초안(가져오기 등)은 관리자만 지울 수 있고, 원본은 지우지 않고 '무시'로 남긴다
+  if (e.origin !== "MANUAL" && !admin)
+    return c.json<ApiError>({ error: "forbidden", message: e.has_sources ? "원본과 연결된 초안은 관리자만 삭제할 수 있습니다." : "시스템이 만든 초안은 관리자만 삭제할 수 있습니다." }, 403);
   if (e.created_by !== user && !admin)
     return c.json<ApiError>({ error: "forbidden", message: "다른 사람이 만든 초안은 관리자만 삭제할 수 있습니다." }, 403);
   const before = await snapshot(db, L, id);
+  const { results: sources } = await db.prepare("SELECT source_transaction_id AS id FROM journal_source_links WHERE ledger_id=? AND journal_entry_id=?")
+    .bind(L, id).all<{ id: string }>();
   const r = await run([
     ...clearLinesStmts(db, L, id),
+    ...releaseOccurrenceStmts(db, L, id),
+    ...(sources.length ? [
+      db.prepare(`UPDATE source_transactions SET review_status='IGNORED' WHERE ledger_id=? AND id IN
+                  (SELECT source_transaction_id FROM journal_source_links WHERE ledger_id=? AND journal_entry_id=?)`).bind(L, L, id),
+      db.prepare("DELETE FROM journal_source_links WHERE ledger_id=? AND journal_entry_id=?").bind(L, id),
+    ] : []),
     db.prepare("DELETE FROM journal_entries WHERE ledger_id=? AND id=? AND status<>'POSTED'").bind(L, id),
-    audit(db, L, user, "ENTRY_DELETE", id, { date: e.transaction_date, title: e.title }, null,
+    audit(db, L, user, "ENTRY_DELETE", id, { date: e.transaction_date, title: e.title, ignoredSources: sources.map((x) => x.id) }, null,
       { kind: e.entry_kind, origin: e.origin, date: e.transaction_date, title: e.title, ...before }),
   ], db);
   if (r) return c.json(r.body, r.status);

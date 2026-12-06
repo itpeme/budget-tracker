@@ -1,24 +1,26 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import type { EntryDetail, MeResponse } from "../shared/api";
+import type { EntryDetail, MeResponse, RecurringRunResult } from "../shared/api";
 import { ErrorBox, Loading, Pill } from "./components/ui";
-import { useApi } from "./lib/api";
+import { apiSend, useApi } from "./lib/api";
 import { type Notice, readAuthParams } from "./lib/authModel";
 import { thisMonth } from "./lib/format";
 import { EntryForm } from "./screens/EntryForm";
 import { EntrySheet } from "./screens/EntrySheet";
 import { Home } from "./screens/Home";
 import { Inbox } from "./screens/Inbox";
+import { Recurring } from "./screens/Recurring";
 import { AcceptInvite, Login, NoLedger } from "./screens/Login";
 import { Reports } from "./screens/Reports";
 import { Settings } from "./screens/Settings";
 import { Transactions } from "./screens/Transactions";
 
-type Tab = "home" | "transactions" | "inbox" | "reports" | "settings";
+type Tab = "home" | "transactions" | "inbox" | "recurring" | "reports" | "settings";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "home", label: "홈", icon: "⌂" },
   { id: "transactions", label: "거래", icon: "≡" },
   { id: "inbox", label: "검토함", icon: "✓" },
+  { id: "recurring", label: "고정거래", icon: "↻" },
   { id: "reports", label: "보고서", icon: "▤" },
   { id: "settings", label: "설정", icon: "⚙" },
 ];
@@ -117,6 +119,15 @@ function Shell({ me, onMeChanged }: { me: MeResponse; onMeChanged: () => void })
     setToast(msg);
   }, []);
 
+  // 장부를 열 때 때가 된 고정거래 회차의 초안을 만든다(서버가 같은 회차를 두 번 만들지 않는다)
+  useEffect(() => {
+    let gone = false;
+    apiSend<RecurringRunResult>("POST", `/ledgers/${ledgerId}/recurring/run`, {})
+      .then((r) => { if (!gone && r.created > 0) changed(`고정거래 초안 ${r.created}건을 만들었습니다. 검토함에서 확정하세요.`); })
+      .catch(() => { /* 다음에 다시 시도 */ });
+    return () => { gone = true; };
+  }, [ledgerId, changed]);
+
   const ledger = me.ledgers.find((l) => l.id === ledgerId)!;
   const current = TABS.find((t) => t.id === tab)!;
 
@@ -186,11 +197,12 @@ function Shell({ me, onMeChanged }: { me: MeResponse; onMeChanged: () => void })
           )}
           {tab === "transactions" && <Transactions key={ledgerId} ledgerId={ledgerId} version={version} month={month} onMonth={setMonth} onOpenEntry={setEntryId} />}
           {tab === "inbox" && <Inbox key={ledgerId} ledgerId={ledgerId} version={version} onOpenEntry={setEntryId} />}
+          {tab === "recurring" && <Recurring key={ledgerId} ledger={ledger} version={version} onChanged={changed} />}
           {tab === "reports" && (
             <Reports key={ledgerId} ledgerId={ledgerId} version={version} isAdmin={ledger.role === "ADMIN"}
               onGoSettings={() => setTab("settings")} onGoInbox={() => setTab("inbox")} />
           )}
-          {tab === "settings" && <Settings me={me} ledger={ledger} version={version} onChanged={changed} onMeChanged={onMeChanged} onGoInbox={() => setTab("inbox")} />}
+          {tab === "settings" && <Settings me={me} ledger={ledger} version={version} onChanged={changed} onMeChanged={onMeChanged} onGoInbox={() => setTab("inbox")} onGoRecurring={() => setTab("recurring")} />}
         </main>
 
         {/* 거래 추가 빠른 버튼 */}
@@ -204,7 +216,7 @@ function Shell({ me, onMeChanged }: { me: MeResponse; onMeChanged: () => void })
 
         {/* 모바일: 하단 탭 */}
         <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden">
-          {TABS.map((t) => (
+          {TABS.filter((t) => t.id !== "recurring").map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}

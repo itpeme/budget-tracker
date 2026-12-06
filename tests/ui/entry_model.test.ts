@@ -70,7 +70,7 @@ describe("저장된 초안 불러오기", () => {
   const entry = (lines: EntryLine[], allocations: EntryDetail["allocations"] = []): EntryDetail => ({
     id: "e", date: "2026-11-20", time: "09:30", title: "제목", status: "DRAFT", kind: "NORMAL", origin: "IMPORT",
     amount: lines.reduce((n, l) => n + l.debit, 0), lines, memo: null, correctionReason: null, createdByMe: true,
-    reversesEntryId: null, reversedBy: null, allocations, sources: [], closed: false,
+    reversesEntryId: null, reversedBy: null, allocations, sources: [], closed: false, recurring: null,
   });
   const roundTrip = (e: EntryDetail) => {
     const s = stateFromEntry(e, base);

@@ -9,7 +9,7 @@ import {
 } from "../lib/entryModel";
 import { KIND_LABEL, SUBTYPE_LABEL, todayKst, won } from "../lib/format";
 
-const MODES: { id: Mode; label: string }[] = [
+export const MODES: { id: Mode; label: string }[] = [
   { id: "expense", label: "지출" },
   { id: "income", label: "수입" },
   { id: "transfer", label: "이체" },
@@ -227,10 +227,10 @@ function Form({ ledgerId, data, entry, onSaved }: { ledgerId: string; data: Acco
   );
 }
 
-type Sel = { byId: Map<string, AccountOption>; date: string };
+export type Sel = { byId: Map<string, AccountOption>; date: string };
 
 // ---------------------------------------------------------------- 지출(나눠 입력)
-function ExpenseFields({ s, set, expenseAccts, moneyAccts, members, me, sel }: {
+export function ExpenseFields({ s, set, expenseAccts, moneyAccts, members, me, sel }: {
   s: FormState; set: (p: Partial<FormState>) => void; expenseAccts: AccountOption[]; moneyAccts: AccountOption[];
   members: MemberOption[]; me?: MemberOption; sel: Sel;
 }) {
@@ -290,7 +290,7 @@ function ExpenseFields({ s, set, expenseAccts, moneyAccts, members, me, sel }: {
 }
 
 // ---------------------------------------------------------------- 직접 분개
-function JournalFields({ s, set, accounts, members, me, sel }: {
+export function JournalFields({ s, set, accounts, members, me, sel }: {
   s: FormState; set: (p: Partial<FormState>) => void; accounts: AccountOption[]; members: MemberOption[]; me?: MemberOption; sel: Sel;
 }) {
   const setRow = (key: number, patch: Partial<JRow>) => set({ rows: s.rows.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
@@ -337,7 +337,7 @@ function JournalFields({ s, set, accounts, members, me, sel }: {
 }
 
 // ---------------------------------------------------------------- 공용 입력 부품
-function MoneyInput({ value, onChange, label, className, autoFocus }: {
+export function MoneyInput({ value, onChange, label, className, autoFocus }: {
   value: number; onChange: (v: number) => void; label: string; className: string; autoFocus?: boolean;
 }) {
   return (
@@ -353,7 +353,7 @@ function subtypeRank(a: AccountOption): number {
   return i < 0 ? SUBTYPE_ORDER.length : i;
 }
 
-function AccountSelect({ label: title, hideLabel, value, onChange, accounts, groupBy, byId, date }: {
+export function AccountSelect({ label: title, hideLabel, value, onChange, accounts, groupBy, byId, date }: {
   label: string; hideLabel?: boolean; value: string; onChange: (v: string) => void; accounts: AccountOption[];
   groupBy: "parent" | "subtype" | "type" | "none";
 } & Sel) {
@@ -428,7 +428,7 @@ function AttrSelect({ value, onChange, members, me }: { value: AttrValue; onChan
   );
 }
 
-function Preview({ built, byId, members }: { built: Exclude<Built, { error: string }>; byId: Map<string, AccountOption>; members: MemberOption[] }) {
+export function Preview({ built, byId, members }: { built: Exclude<Built, { error: string }>; byId: Map<string, AccountOption>; members: MemberOption[] }) {
   const name = (id: string) => byId.get(id)?.label ?? "";
   const who = (a: string, m?: string | null) =>
     a === "SHARED" ? "공동" : a === "UNKNOWN" ? "미분류" : `${members.find((x) => x.id === m)?.isMe ? "내" : members.find((x) => x.id === m)?.name ?? "이전 구성원"} 개인`;

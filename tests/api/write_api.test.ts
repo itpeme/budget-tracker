@@ -274,15 +274,15 @@ describe("초안 수정", () => {
     expect((await call("DELETE", `/entries/${id}`)).status).toBe(204);
     expect(JSON.parse(String(await scalar("SELECT before_json FROM audit_logs WHERE entity_id=? AND action='ENTRY_DELETE'", id)))).toMatchObject({ kind: "MIGRATION_ADJUSTMENT", lines: [{ debit: 30_000 }, { credit: 30_000 }] });
   });
-  it("가져온 초안은 원본과 연결된 채로 고쳐 확정하고, 삭제는 거절한다", async () => {
+  it("가져온 초안은 원본과 연결된 채로 고쳐 확정하고, 구성원의 삭제는 거절한다", async () => {
     const id = "w-imp";
     await ins("journal_entries", { id, ledger_id: L, transaction_date: "2026-11-10", title: "옮겨 온 거래", entry_kind: "NORMAL", origin: "IMPORT", created_by: ADMIN });
     await ins("journal_lines", { id: "w-imp-1", ledger_id: L, entry_id: id, account_id: "w-bank", line_no: 1, debit_minor: 9_000 });
     await ins("journal_lines", { id: "w-imp-2", ledger_id: L, entry_id: id, account_id: "w-old", line_no: 2, credit_minor: 9_000 });
-    await ins("source_transactions", { id: "w-src", ledger_id: L, source_type: "SMS", transaction_date: "2026-11-10", raw_amount_minor: 9_000, payment_mode: "DEBIT", raw_payload_json: "{}" });
+    await ins("source_transactions", { id: "w-src", ledger_id: L, source_type: "SMS", transaction_date: "2026-11-10", raw_amount_minor: 9_000, payment_mode: "DEBIT", raw_payload_json: "{}", review_status: "REVIEW" });
     await ins("journal_source_links", { id: "w-link", ledger_id: L, journal_entry_id: id, source_transaction_id: "w-src" });
 
-    expect((await call("DELETE", `/entries/${id}`)).status).toBe(403);
+    expect((await call("DELETE", `/entries/${id}`, undefined, MEMBER)).status).toBe(403);
     // 해지된 계정이 그대로 있으면 확정이 거절되고, 아무것도 바뀌지 않는다
     const keep = await put(id, { date: "2026-11-10", title: "옮겨 온 거래", post: true, allocations: [],
       lines: [{ accountId: "w-bank", debit: 9_000, credit: 0 }, { accountId: "w-old", debit: 0, credit: 9_000 }] });
@@ -292,6 +292,19 @@ describe("초안 수정", () => {
     expect([r.status, r.body.status]).toEqual([200, "POSTED"]);
     const d = await detail(id);
     expect([d.origin, d.sources.map((s) => s.id)]).toEqual(["IMPORT", ["w-src"]]);
+    expect(await scalar("SELECT review_status FROM source_transactions WHERE id='w-src'")).toBe("LINKED");
+  });
+  it("관리자가 가져온 초안을 삭제하면 원본은 남기고 '무시'로 바꾼다", async () => {
+    const id = "w-imp2";
+    await ins("journal_entries", { id, ledger_id: L, transaction_date: "2026-11-11", title: "중복", entry_kind: "NORMAL", origin: "IMPORT", created_by: ADMIN });
+    await ins("journal_lines", { id: "w-imp2-1", ledger_id: L, entry_id: id, account_id: "w-bank", line_no: 1, debit_minor: 5_000 });
+    await ins("journal_lines", { id: "w-imp2-2", ledger_id: L, entry_id: id, account_id: "w-equity", line_no: 2, credit_minor: 5_000 });
+    await ins("source_transactions", { id: "w-src2", ledger_id: L, source_type: "SMS", transaction_date: "2026-11-11", raw_amount_minor: 5_000, payment_mode: "DEBIT", raw_payload_json: "{}", review_status: "LINKED" });
+    await ins("journal_source_links", { id: "w-link2", ledger_id: L, journal_entry_id: id, source_transaction_id: "w-src2" });
+    expect((await call("DELETE", `/entries/${id}`)).status).toBe(204);
+    expect(await scalar("SELECT review_status FROM source_transactions WHERE id='w-src2'")).toBe("IGNORED");
+    expect(await scalar("SELECT count(*) FROM journal_source_links WHERE id='w-link2'")).toBe(0);
+    expect(JSON.parse(String(await scalar("SELECT after_json FROM audit_logs WHERE entity_id=? AND action='ENTRY_DELETE'", id)))).toMatchObject({ ignoredSources: ["w-src2"] });
   });
   it("취소 전표·특수 전표 권한", async () => {
     const orig = (await call<WriteResult>("POST", "/entries", expense(2_000))).body.id;

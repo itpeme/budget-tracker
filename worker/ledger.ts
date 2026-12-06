@@ -16,7 +16,9 @@ import type {
   TransactionsResponse,
 } from "../shared/api";
 import { type AppEnv, requireLedgerMember } from "./auth";
+import { balanceRoutes } from "./balances";
 import { memberRoutes } from "./members";
+import { recurringRoutes } from "./recurring";
 import { NON_CONSUMPTION, reportRoutes } from "./reports";
 import { writeRoutes } from "./write";
 
@@ -131,6 +133,8 @@ ledgerRoutes.use("/:ledgerId/*", requireLedgerMember);
 ledgerRoutes.route("/", writeRoutes);
 ledgerRoutes.route("/", reportRoutes);
 ledgerRoutes.route("/", memberRoutes);
+ledgerRoutes.route("/", balanceRoutes);
+ledgerRoutes.route("/", recurringRoutes);
 
 /** 입력 화면용 계정·구성원 목록 */
 ledgerRoutes.get("/:ledgerId/accounts", async (c) => {
@@ -254,7 +258,7 @@ ledgerRoutes.get("/:ledgerId/entries/:entryId", async (c) => {
                               FROM journal_entries e WHERE e.ledger_id=? AND e.id=?`)
     .bind(L, id).first<EntryRow & { memo: string | null; correction_reason: string | null; created_by: string; reversed_entry_id: string | null }>();
   if (!e) return c.json<ApiError>({ error: "not_found" }, 404);
-  const [allocs, sources, reversal, closed] = await db.batch([
+  const [allocs, sources, reversal, closed, recurring] = await db.batch([
     db.prepare(`SELECT l.line_no, x.attribution_type, x.member_id, x.amount_minor FROM expense_allocations x
                 JOIN journal_lines l ON l.ledger_id=x.ledger_id AND l.id=x.journal_line_id
                 WHERE x.ledger_id=? AND l.entry_id=? ORDER BY l.line_no, x.rowid`).bind(L, id),
@@ -263,8 +267,11 @@ ledgerRoutes.get("/:ledgerId/entries/:entryId", async (c) => {
     db.prepare(`SELECT id, status FROM journal_entries WHERE ledger_id=? AND reversed_entry_id=?
                 ORDER BY status='POSTED' DESC, created_at LIMIT 1`).bind(L, id),
     db.prepare("SELECT 1 FROM period_closings WHERE ledger_id=? AND ? BETWEEN period_start AND period_end").bind(L, e.transaction_date),
+    db.prepare(`SELECT r.id, r.name, o.expected_date FROM recurring_occurrences o JOIN recurring_rules r ON r.ledger_id=o.ledger_id AND r.id=o.rule_id
+                WHERE o.ledger_id=? AND o.actual_entry_id=?`).bind(L, id),
   ]);
   const [summary] = await withLines(db, L, [e]);
+  const rec = recurring!.results[0] as { id: string; name: string; expected_date: string } | undefined;
   const rev = reversal!.results[0] as { id: string; status: EntryStatus } | undefined;
   const srcRows = sources!.results as SourceRow[];
   const evidence = await evidenceFor(db, L, srcRows.map((r) => r.id));
@@ -276,12 +283,13 @@ ledgerRoutes.get("/:ledgerId/entries/:entryId", async (c) => {
       .map((a) => ({ lineNo: a.line_no, attribution: a.attribution_type, memberId: a.member_id, amount: a.amount_minor })),
     sources: srcRows.map((r) => toSource(r, evidence)),
     closed: closed!.results.length > 0,
+    recurring: rec ? { ruleId: rec.id, name: rec.name, date: rec.expected_date } : null,
   });
 });
 
 ledgerRoutes.get("/:ledgerId/inbox", async (c) => {
   const db = c.env.DB, L = c.get("ledgerId");
-  const [drafts, links, sources] = await db.batch([
+  const [drafts, links, sources, occs] = await db.batch([
     db.prepare(`SELECT ${ENTRY_COLS}, e.correction_reason FROM journal_entries e WHERE e.ledger_id=? AND e.status<>'POSTED'
                 ORDER BY e.transaction_date, e.id`).bind(L),
     db.prepare(`SELECT k.journal_entry_id, k.source_transaction_id FROM journal_entries e
@@ -290,7 +298,10 @@ ledgerRoutes.get("/:ledgerId/inbox", async (c) => {
     db.prepare(`SELECT ${SOURCE_COLS} FROM source_transactions s WHERE s.ledger_id=? AND s.review_status='REVIEW'
                 AND NOT EXISTS(SELECT 1 FROM journal_source_links k WHERE k.ledger_id=s.ledger_id AND k.source_transaction_id=s.id)
                 ORDER BY s.transaction_date, s.id`).bind(L),
+    db.prepare(`SELECT o.actual_entry_id FROM recurring_occurrences o JOIN journal_entries e ON e.ledger_id=o.ledger_id AND e.id=o.actual_entry_id
+                WHERE o.ledger_id=? AND e.status<>'POSTED'`).bind(L),
   ]);
+  const fromRule = new Set((occs!.results as { actual_entry_id: string }[]).map((o) => o.actual_entry_id));
   const draftRows = drafts!.results as (EntryRow & { correction_reason: string | null })[];
   const linkRows = links!.results as { journal_entry_id: string; source_transaction_id: string }[];
   const srcRows = sources!.results as SourceRow[];
@@ -306,7 +317,7 @@ ledgerRoutes.get("/:ledgerId/inbox", async (c) => {
   const items = await withLines(db, L, draftRows);
   return c.json<InboxResponse>({
     drafts: items.map((d, n) => {
-      const reasons = [...new Set(why.get(d.id) ?? [])];
+      const reasons = [...(fromRule.has(d.id) ? ["고정거래 회차: 금액을 확인하고 확정하세요"] : []), ...new Set(why.get(d.id) ?? [])];
       const cr = draftRows[n]!.correction_reason;
       return { ...d, reasons: cr ? [...reasons, cr] : reasons };
     }),
